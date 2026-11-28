@@ -8,6 +8,7 @@
 #               one message (null = `general`). Slower: on a small GPU it also swaps with `general`
 #   tasks       titles and long-thread summaries (null = a free cloud model, never for private threads)
 #   coder       the `local-code` alias (null = `general`)
+#   num_ctx     the context window every `local*` deployment of this profile gets (required, M4.5a-2)
 # `max_loaded` is how many models may hold GPU memory at once (a model pinned to the CPU with
 # `num_gpu: 0` doesn't count). The router unloads GPU models beyond it, never the classifier.
 #   classifier_options   extra Ollama options for the classifier, e.g. { num_gpu: 0 } = run on the CPU
@@ -20,6 +21,14 @@
 # GPU to the chat model alone: nothing swaps and the classifier is always loaded. The tasks model and the
 # classifier share CPU cores, so background jobs run one at a time and wait for any classification
 # (app/local_queue.py). Larger GPUs keep everything on the GPU.
+
+# Context window (`num_ctx`, M4.5a-2). **Ollama's own default is 2048 and it truncates anything longer
+# without saying so**, so every profile states a value and every `local*` deployment carries it (and so does
+# the `ollama/*` wildcard, which a manual private pick can use). Verified 2026-11-27 against LiteLLM
+# v1.108.8: a deployment's `num_ctx` arrives as `options.num_ctx` in Ollama's `/api/chat` body on the
+# `ollama_chat` path (LiteLLM's plain OpenAI-compatible `/v1` path would ignore it). The window costs KV-cache
+# memory, which on a small GPU competes with the model's own weights, so the small profile's value is
+# measured on the card rather than guessed (docs/m45a2.md).
 
 arch_router: &arch hf.co/katanemo/Arch-Router-1.5B.gguf:Q4_K_M
 
@@ -35,6 +44,7 @@ profiles:
     vision: null                 # M2.5: no local image reading on CPU only (a private image gets a clear message)
     cpu: true
     max_loaded: 1
+    num_ctx: 8192             # CPU only: RAM holds the KV cache, so the window is not VRAM-bound
   small:
     label: 4–6 GB GPU
     min_vram_gb: 4
@@ -58,6 +68,7 @@ profiles:
     tasks_options: { num_gpu: 0 }
     tasks_keep_alive: 1h
     max_loaded: 1            # the chat model alone holds the GPU
+    num_ctx: 8192            # measured on this card (docs/m45a2.md): see the table before changing it
   medium:
     label: 8–12 GB GPU
     min_vram_gb: 8
@@ -68,6 +79,7 @@ profiles:
     coder: null
     vision: gemma3:4b            # 5/5 on the image checks; not measured on 8 GB (on 4 GB only 46% fits the GPU)
     max_loaded: 2
+    num_ctx: 32768               # not measured on 8 GB; lower it if the model spills to RAM
   large:
     label: 16 GB+ GPU
     min_vram_gb: 16
@@ -78,6 +90,7 @@ profiles:
     coder: qwen2.5-coder:14b
     vision: gemma3:4b            # not measured on 16 GB; a larger vision model can be set here
     max_loaded: 2
+    num_ctx: 65536               # not measured on 16 GB
 
 # Used when detection fails (no NVIDIA GPU visible, hostprobe down) until you pick one in Settings.
 fallback: small

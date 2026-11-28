@@ -32,6 +32,10 @@ def deployment_spec(d: AliasDeployment, registry: Registry) -> tuple[dict[str, A
         params["stream_timeout"] = d.timeout
     if d.num_retries is not None:
         params["num_retries"] = d.num_retries
+    if d.num_ctx is not None and p.kind == "local":
+        # Ollama's context window. Without it Ollama uses 2048 and cuts the rest of the prompt off
+        # without saying so. It only works on the `ollama_chat` path (verified, see AliasDeployment).
+        params["num_ctx"] = d.num_ctx
     if d.order:
         params["order"] = d.order
     info = {"sb_key": d.key, "provider": p.id, "privacy": p.privacy}
@@ -41,7 +45,17 @@ def deployment_spec(d: AliasDeployment, registry: Registry) -> tuple[dict[str, A
 WILDCARD_TIMEOUT = {"local": 300, "api_key": 60}
 
 
-def wildcard_spec(p: Provider) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
+def local_num_ctx() -> int | None:
+    """The active local profile's context window, or None when there is no local-models.yaml."""
+    from app import local_profile
+
+    try:
+        return local_profile.active().num_ctx
+    except (OSError, ValueError):
+        return None
+
+
+def wildcard_spec(p: Provider, num_ctx: int | None = None) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
     """One `<provider>/*` deployment per connected provider, so a rule or a manual pick can name any
     catalog model (`model:groq/openai/gpt-oss-20b`). Verified on v1.108.8: LiteLLM's pattern router
     maps `<provider>/<model>` to `<litellm_prefix>/<model>` with the provider's stored credential."""
@@ -52,6 +66,10 @@ def wildcard_spec(p: Provider) -> tuple[str, str, dict[str, Any], dict[str, Any]
     else:
         params["litellm_credential_name"] = credential_name(p.id)
     params["timeout"] = params["stream_timeout"] = WILDCARD_TIMEOUT[p.kind]
+    if p.kind == "local" and num_ctx is not None:
+        # A manual `model:ollama/<model>` pick (which a private chat may use) runs on the same GPU as the
+        # profile's own models, so it gets the same context window instead of Ollama's 2048 default.
+        params["num_ctx"] = num_ctx
     key = f"*|{p.id}|*"
     return key, name, params, {"sb_key": key, "provider": p.id, "privacy": p.privacy}
 
@@ -94,7 +112,7 @@ async def desired_deployments(
         desired[d.key] = (d.alias, params, info)
     for p in registry.providers.values():
         if p.kind == "local" or (p.kind == "api_key" and p.id in keys and p.id not in used_up):
-            key, name, params, info = wildcard_spec(p)
+            key, name, params, info = wildcard_spec(p, local_num_ctx() if p.kind == "local" else None)
             info["sb_hash"] = spec_hash(name, params, info)
             desired[key] = (name, params, info)
     return desired

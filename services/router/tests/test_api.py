@@ -82,6 +82,8 @@ async def test_add_test_remove_key(client, litellm, providers_ok, hostprobe_up, 
     assert local_code == {
         "model": "ollama_chat/qwen3:4b-instruct-2507-q4_K_M",
         "api_base": "os.environ/OLLAMA_API_BASE",
+        # M4.5a-2: the profile's context window, or Ollama would use 2048 and cut the prompt off
+        "num_ctx": 8192,
     }
     think = litellm.deployments("local-think")[0]["litellm_params"]
     assert think["model"] == "ollama_chat/qwen3:4b"

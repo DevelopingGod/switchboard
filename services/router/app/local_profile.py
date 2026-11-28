@@ -53,6 +53,9 @@ class Profile:
     # M2.5: a local model that can read images (private images never leave the machine). Not in `models`:
     # setup and doctor don't pull it on their own; it is pulled from Settings → Local models when wanted.
     vision: str | None = None
+    # M4.5a-2: the context window every `local*` deployment of this profile is given. Ollama's own default
+    # is 2048 and it truncates anything longer in silence, so each profile states a value its GPU can hold.
+    num_ctx: int | None = None
 
     @property
     def tasks_on_gpu(self) -> bool:
@@ -85,11 +88,23 @@ class Profile:
             "tasks_cpu": not self.tasks_on_gpu,
             "models": self.models,
             "vision": self.vision,
+            "num_ctx": self.num_ctx,
         }
 
 
 def _path(config_dir: Path | None = None) -> Path:
     return (config_dir or get_settings().config_dir) / "local-models.yaml"
+
+
+def _num_ctx(profile: str, value: Any) -> int:
+    from app.registry import MAX_NUM_CTX, MIN_NUM_CTX
+
+    if not isinstance(value, int) or isinstance(value, bool) or not MIN_NUM_CTX <= value <= MAX_NUM_CTX:
+        raise ValueError(
+            f"local-models.yaml profile {profile}: num_ctx must be a whole number from "
+            f"{MIN_NUM_CTX} to {MAX_NUM_CTX}"
+        )
+    return value
 
 
 def load_profiles(config_dir: Path | None = None) -> tuple[dict[str, Profile], str]:
@@ -98,6 +113,11 @@ def load_profiles(config_dir: Path | None = None) -> tuple[dict[str, Profile], s
     for name, p in (data.get("profiles") or {}).items():
         if not p.get("general"):
             raise ValueError(f"local-models.yaml profile {name}: `general` is required")
+        if p.get("num_ctx") is None:
+            raise ValueError(
+                f"local-models.yaml profile {name}: `num_ctx` is required (Ollama's own default is 2048 "
+                "and it cuts longer prompts off without saying so)"
+            )
         out[str(name)] = Profile(
             name=str(name),
             label=str(p.get("label") or name),
@@ -113,6 +133,7 @@ def load_profiles(config_dir: Path | None = None) -> tuple[dict[str, Profile], s
             tasks_options=dict(p.get("tasks_options") or {}),
             tasks_keep_alive=p.get("tasks_keep_alive", "10m"),
             vision=p.get("vision"),
+            num_ctx=_num_ctx(str(name), p.get("num_ctx")),
         )
     fallback = str(data.get("fallback") or "small")
     if fallback not in out:
@@ -143,8 +164,9 @@ def recommend(vram_gb: float | None) -> str:
 
 
 def apply(aliases: list[AliasDeployment]) -> list[AliasDeployment]:
-    """Point local / private / local-code / local-think / local-vision at the active profile's models. A
-    profile without a vision model drops `local-vision` (a private image then gets a clear message)."""
+    """Point local / private / local-code / local-think / local-vision at the active profile's models and
+    give each the profile's context window (M4.5a-2). A profile without a vision model drops
+    `local-vision` (a private image then gets a clear message)."""
     try:
         prof = active()
     except (OSError, ValueError):  # no local-models.yaml (old config dir): keep providers.yaml
@@ -157,7 +179,9 @@ def apply(aliases: list[AliasDeployment]) -> list[AliasDeployment]:
         "local-vision": prof.vision,
     }
     return [
-        replace(a, model=want[a.alias]) if a.alias in want and a.provider == "ollama" else a
+        replace(a, model=want[a.alias], num_ctx=prof.num_ctx or a.num_ctx)
+        if a.alias in want and a.provider == "ollama"
+        else a
         for a in aliases
         if not (a.alias in want and a.provider == "ollama" and want[a.alias] is None)
     ]
