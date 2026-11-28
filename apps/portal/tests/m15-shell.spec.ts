@@ -155,13 +155,32 @@ test.describe("tooltip", () => {
 test.describe("splash and loading", () => {
   test.use({ reducedMotion: "no-preference" });
 
-  test("splash shows once per session, never blocks clicks, gone by 1.2 s", async ({ page }) => {
+  test("splash shows once per session, never blocks clicks, and goes as soon as the app is interactive", async ({
+    page,
+  }) => {
+    // The splash fades when AppShell's effect runs (the app is interactive) and is removed 250 ms later.
+    // Waiting a flat 1.3 s from `goto` and then asserting "hidden" measured the machine, not the splash:
+    // a hydration slower than ~1 s under load failed a check that was never the real rule (M4.5a-2).
+    // So the page itself records when each step happened and the gap between them is what is asserted.
+    await page.addInitScript(() => {
+      const marks: { out?: number; gone?: number } = {};
+      (window as unknown as { __splash: typeof marks }).__splash = marks;
+      new MutationObserver(() => {
+        const v = document.documentElement.getAttribute("data-splash");
+        if (v === "out" && marks.out === undefined) marks.out = performance.now();
+        if (v === null && marks.out !== undefined && marks.gone === undefined) marks.gone = performance.now();
+      }).observe(document, { attributes: true, subtree: true, attributeFilter: ["data-splash"] });
+    });
     await page.goto("/jobs");
-    await expect(page.locator("html")).toHaveAttribute("data-splash", /.*/);
     const splash = page.locator("#sb-splash");
     expect(await splash.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
-    await page.waitForTimeout(1300);
     await expect(splash).toBeHidden();
+    const marks = await page.evaluate(() => (window as unknown as { __splash: { out?: number; gone?: number } }).__splash);
+    expect(marks.out, "the splash must start fading once the app is interactive").toBeDefined();
+    expect(marks.gone, "and be removed after the fade").toBeDefined();
+    const fade = (marks.gone ?? 0) - (marks.out ?? 0);
+    expect(fade, `the 250 ms fade, measured from interactivity (was ${Math.round(fade)} ms)`).toBeGreaterThanOrEqual(200);
+    expect(fade).toBeLessThan(2000);
     await page.goto("/");
     expect(await page.locator("html").getAttribute("data-splash")).toBeNull(); // not again this session
   });

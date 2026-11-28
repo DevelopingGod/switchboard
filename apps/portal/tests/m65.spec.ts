@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { urls } from "../playwright.config";
 import { ready } from "./helpers";
+import { FIXTURE_NOW } from "../src/lib/server/fixture-clock";
 
 /**
  * M6.5: subscription usage windows (Agents, Status, Metrics, New job), the job waiting for a reset and what
@@ -10,7 +11,7 @@ import { ready } from "./helpers";
  * that changes state runs serially on the mutating server.
  */
 
-const NOW = new Date("2026-11-20T10:00:00Z");
+const NOW = FIXTURE_NOW;  // the one fixture clock (src/lib/server/fixture-clock.ts)
 const sidebar = (page: Page) => page.getByRole("complementary", { name: "Sidebar" });
 
 async function open(page: Page, path: string, mode: "simple" | "pro" = "simple") {

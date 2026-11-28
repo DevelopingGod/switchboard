@@ -1,5 +1,12 @@
 import { test, expect } from "@playwright/test";
 import { inPro, ready } from "./helpers";
+import { FIXTURE_NOW } from "../src/lib/server/fixture-clock";
+
+// The chat fixtures are dated from the one fixture clock, so the sidebar's date groups only
+// line up when the page clock is that same instant (M4.5a-2).
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(FIXTURE_NOW);
+});
 
 /**
  * M3b review fixes: Simple mode is plain language only (no rule names, scores, runner-up, skipped list),

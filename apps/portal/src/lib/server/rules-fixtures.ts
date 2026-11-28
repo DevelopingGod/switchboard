@@ -11,6 +11,7 @@ import type {
   RulesVocab,
 } from "../router-types";
 import type { Result } from "./router";
+import { nowIso } from "./fixture-clock";
 
 /**
  * Rules API stand-in for PORTAL_DATA=fixture (tests, screenshots). The data is a trimmed copy of
@@ -215,7 +216,7 @@ export function handle<T>(method: string, path: string, body: unknown): Result<T
     const cur = current(s);
     if ((cur?.id ?? null) !== (b.base_version ?? null)) return fail(409, "The rules were changed somewhere else. Reload them and apply your edit again.", "rules_stale");
     if (JSON.stringify(cur?.overrides ?? {}) === JSON.stringify(ov)) return ok({ version: view(cur), created: false });
-    const v: Stored = { id: (cur?.id ?? 0) + 1, created_at: new Date().toISOString(), source: "edit", note: b.note?.trim() || null, rolled_back_to: null, changes: countChanges(ov), overrides: ov };
+    const v: Stored = { id: (cur?.id ?? 0) + 1, created_at: nowIso(), source: "edit", note: b.note?.trim() || null, rolled_back_to: null, changes: countChanges(ov), overrides: ov };
     s.versions.push(v);
     return ok({ version: view(v), created: true });
   }
@@ -240,7 +241,7 @@ export function handle<T>(method: string, path: string, body: unknown): Result<T
     if (method === "POST" && m[2] === "/rollback") {
       const cur = current(s);
       if (JSON.stringify(cur?.overrides ?? {}) === JSON.stringify(v.overrides)) return ok({ version: view(cur), created: false });
-      const n: Stored = { id: (cur?.id ?? 0) + 1, created_at: new Date().toISOString(), source: "rollback", note: `Rolled back to version ${id}`, rolled_back_to: id, changes: v.changes, overrides: v.overrides };
+      const n: Stored = { id: (cur?.id ?? 0) + 1, created_at: nowIso(), source: "rollback", note: `Rolled back to version ${id}`, rolled_back_to: id, changes: v.changes, overrides: v.overrides };
       s.versions.push(n);
       return ok({ version: view(n), created: true });
     }

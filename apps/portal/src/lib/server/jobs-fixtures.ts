@@ -18,6 +18,8 @@ import type {
   UsageWindowView,
 } from "../router-types";
 import type { Result } from "./router";
+import { JOBS_T0, nowIso } from "./fixture-clock";
+import { ACTIVE } from "../job-format";
 
 /**
  * Jobs, the agent fleet and projects for PORTAL_DATA=fixture (M4b): tests, screenshots and the bundle
@@ -28,7 +30,7 @@ import type { Result } from "./router";
 const ok = <T>(data: unknown): Result<T> => ({ ok: true, data: data as T });
 const fail = <T>(status: number, error: string): Result<T> => ({ ok: false, status, error, detail: error });
 
-const T0 = Date.parse("2026-11-20T09:00:00Z");
+const T0 = JOBS_T0;  // the one fixture clock (fixture-clock.ts), so baselines don't drift with the calendar
 const at = (min: number) => new Date(T0 + min * 60_000).toISOString();
 
 const PLAN = `1. Add \`multiply(a, b)\` to \`mathutils.py\`, next to \`add\`.
@@ -511,6 +513,43 @@ function accountsRoute<T>(method: string, p: string, b: Record<string, unknown>)
     pr.accounts = Object.fromEntries(Object.entries(chosen).filter(([, n]) => n !== "default"));
     return ok(pr);
   }
+  // M4.5a-2 (ADR 0020): the Private switch, and what turning it on would end.
+  m = p.match(/^\/projects\/(\d+)\/private(-impact)?$/);
+  if (m) {
+    const s2 = jobsStore();
+    const pr = s2.projects.find((x) => x.id === Number(m![1]));
+    if (!pr) return fail(404, "no such project");
+    const live = s2.jobs.filter(
+      (j) => j.project_id === pr.id && ACTIVE.includes(j.status) && !s2.agents.find((a) => a.id === j.agent)?.local,
+    );
+    const rows = live.map((j) => ({
+      id: j.id,
+      title: j.title,
+      agent: s2.agents.find((a) => a.id === j.agent)?.label ?? j.agent,
+      status: j.status,
+      action: j.status === "running" ? ("stopped" as const) : ("needs_you" as const),
+    }));
+    if (m[2]) return ok({ private: !!pr.private, jobs: rows });
+    if (method !== "PUT") return null;
+    const want = !!b.private;
+    if (want === !!pr.private) return ok({ ...pr, stopped: [], handed_back: [] });
+    if (want && rows.length > 0 && !b.confirm)
+      return fail(409, `${rows.length} job(s) in this project are running on a cloud agent. Turning Private on stops them.`);
+    pr.private = want;
+    const stopped: number[] = [];
+    const handedBack: number[] = [];
+    if (want)
+      for (const j of live) {
+        if (j.status === "running") {
+          Object.assign(j, { status: "stopped", error: "Stopped by the Private switch — the project became private", gate: null, finished_at: nowIso(), worktree: null });
+          stopped.push(j.id);
+        } else {
+          Object.assign(j, { status: "needs_approval", gate: j.started_at ? "diff" : "result", resume_at: null, updated_at: nowIso() });
+          handedBack.push(j.id);
+        }
+      }
+    return ok({ ...pr, stopped, handed_back: handedBack });
+  }
   return null;
 }
 
@@ -521,7 +560,7 @@ function limitRoute<T>(j: JobView, action: string, b: Record<string, unknown>): 
   if (!waiting) return fail(409, `Job ${j.id} isn't waiting for a usage limit (it is ${j.status})`);
   if (action === "wait") {
     if (j.gate !== "limit") return fail(409, `Job ${j.id} isn't asking about a long wait (it is ${j.status})`);
-    Object.assign(j, { status: "waiting_reset", gate: null, updated_at: new Date().toISOString() });
+    Object.assign(j, { status: "waiting_reset", gate: null, updated_at: nowIso() });
     return ok(withoutEvents(j));
   }
   if (action === "reroute") {
@@ -594,11 +633,11 @@ export function handleJobs<T>(method: string, path: string, body: unknown): Resu
       project_id: pr.id,
       project: { id: pr.id, name: pr.name, path: pr.path },
       request_id: typeof b.from_request_id === "number" ? b.from_request_id : null,
-      created_at: new Date().toISOString(),
+      created_at: nowIso(),
       started_at: null,
       worktree: null,
       branch: null,
-      updated_at: new Date().toISOString(),
+      updated_at: nowIso(),
     });
     if (typeof b.flow === "string" && b.flow) {
       // M4.5a (fixture): a workflow job lands at its first review, as after the Propose step.
@@ -622,18 +661,18 @@ export function handleJobs<T>(method: string, path: string, body: unknown): Resu
     if (!j) return fail(404, "no such job");
     const note = typeof b.note === "string" && b.note ? b.note : null;
     if (m[2] === "stop") {
-      if (!["done", "failed", "stopped"].includes(j.status)) Object.assign(j, { status: "stopped", error: "Stopped by you", finished_at: new Date().toISOString(), gate: null, worktree: null });
+      if (!["done", "failed", "stopped"].includes(j.status)) Object.assign(j, { status: "stopped", error: "Stopped by you", finished_at: nowIso(), gate: null, worktree: null });
       return ok(j);
     }
     if (j.status !== "needs_approval") return fail(409, `Job ${j.id} isn't waiting for approval (it is ${j.status})`);
-    if (m[2] === "reject") Object.assign(j, { status: "stopped", error: `You rejected the ${j.gate}${note ? `: ${note}` : ""}`, gate: null, finished_at: new Date().toISOString(), worktree: null });
+    if (m[2] === "reject") Object.assign(j, { status: "stopped", error: `You rejected the ${j.gate}${note ? `: ${note}` : ""}`, gate: null, finished_at: nowIso(), worktree: null });
     else if (j.gate === "plan") Object.assign(j, { status: "running", gate: null, phase: "edit", run_id: `run-${j.id}-1` });
     else if (j.gate === "step") {
       const next = (j.flow_step?.index ?? 0) + 1;
       Object.assign(j, next >= 2 ? { gate: "diff", flow_step: FLOW_STEP(2) } : { flow_step: FLOW_STEP(next) });
     }
-    else Object.assign(j, { status: "done", finished_at: new Date().toISOString(), result: j.result ?? "Approved." });
-    j.updated_at = new Date().toISOString();
+    else Object.assign(j, { status: "done", finished_at: nowIso(), result: j.result ?? "Approved." });
+    j.updated_at = nowIso();
     return ok(j);
   }
   m = p.match(/^\/jobs\/(\d+)\/diff$/);

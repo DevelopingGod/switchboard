@@ -1,12 +1,25 @@
 import { test, expect } from "@playwright/test";
-import { atTop, inPro, ready, renderAllSections, settled, unstick, unstickComposer } from "./helpers";
+import {
+  assertFixtureClock,
+  atTop,
+  inPro,
+  ready,
+  renderAllSections,
+  settled,
+  unstick,
+  unstickComposer,
+} from "./helpers";
 import { urls } from "../playwright.config";
 
-// Metrics fixtures are dated 21 Nov 2026; relative times ("today 11:15") need that "now" (M6).
-const METRICS_NOW = new Date("2026-11-21T12:00:00Z");
-// M6.5: usage-window reset times are shown relative to "now" (a weekday when not today); the jobs fixtures
-// are dated 20 Nov 2026, so screens that show them use this fixed "now".
-const JOBS_NOW = new Date("2026-11-20T10:00:00Z");
+// The page clock comes from the same module the fixture server dates its sample data with
+// (src/lib/server/fixture-clock.ts), so no baseline can drift as the real calendar moves (M4.5a-2).
+// `PORTAL_FIXTURE_NOW` moves the fixtures and these together: that is how the baselines are proved
+// calendar-independent (docs/m45a2.md).
+import { FIXTURE_NOW as JOBS_NOW, METRICS_NOW } from "../src/lib/server/fixture-clock";
+
+test.beforeAll(async () => {
+  await assertFixtureClock(urls.main);
+});
 
 /** Visual-regression baselines: every gallery section in both themes (default system-follow). */
 const sections = [

@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { FIXTURE_NOW } from "../src/lib/server/fixture-clock";
 
 /** Waits for web fonts so screenshots and axe see final layout. */
 export async function ready(page: Page) {
@@ -69,4 +70,24 @@ export async function atTop(page: Page) {
 /** Pro mode before the page loads (the internals-level tests: rule names, scores, skipped lists). */
 export async function inPro(page: Page) {
   await page.addInitScript(() => localStorage.setItem("switchboard.prefs.v1", JSON.stringify({ mode: "pro" })));
+}
+
+/**
+ * The fixture server on the shared port is reused between runs (`reuseExistingServer`), so one started
+ * with a different `PORTAL_FIXTURE_NOW` than the test process would date its sample data to another day
+ * and every screenshot of a page with the chat sidebar would differ. That used to arrive as an unexplained
+ * pixel diff; now it arrives as this sentence (M4.5a-2).
+ */
+export async function assertFixtureClock(baseURL: string) {
+  const res = await fetch(`${baseURL}/api/threads?limit=1`);
+  if (!res.ok) throw new Error(`fixture server on ${baseURL} did not answer /api/threads (${res.status})`);
+  const body = (await res.json()) as { data?: { threads?: { updated_at?: string }[] } };
+  const newest = body.data?.threads?.[0]?.updated_at;
+  const served = newest?.slice(0, 10);
+  const want = FIXTURE_NOW.toISOString().slice(0, 10);
+  if (served && served !== want)
+    throw new Error(
+      `the fixture server on ${baseURL} dates its newest chat ${served}, but this run expects ${want}. ` +
+        `It was started with a different PORTAL_FIXTURE_NOW: stop it (fuser -k 3210/tcp) and re-run.`,
+    );
 }

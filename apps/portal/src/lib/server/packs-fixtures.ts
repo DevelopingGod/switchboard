@@ -1,6 +1,7 @@
 import "server-only";
 import type { Result } from "./router";
 import type { PackLibrary, PackMetrics, PackPlan, PackRow, ProjectPacks } from "@/lib/packs-types";
+import { nowIso } from "./fixture-clock";
 
 /**
  * Workflow packs for PORTAL_DATA=fixture (M4.5a): the library, an install plan and its streamed log, per-project
@@ -289,7 +290,7 @@ export function stream(path: string): Response {
       row.previous = row.installed;
       row.installed = row.version;
       row.update = false;
-      s.library.history.unshift({ id: s.library.history.length + 1, pack: row.id, version: row.version, action: "install", status: "ok", summary: {}, log_tail: lines.at(-1) ?? null, started_at: new Date().toISOString(), finished_at: new Date().toISOString() });
+      s.library.history.unshift({ id: s.library.history.length + 1, pack: row.id, version: row.version, action: "install", status: "ok", summary: {}, log_tail: lines.at(-1) ?? null, started_at: nowIso(), finished_at: nowIso() });
       c.enqueue(enc.encode(`event: exit\ndata: ${JSON.stringify({ state: "ok", exit_code: 0 })}\n\n`));
       c.close();
     },

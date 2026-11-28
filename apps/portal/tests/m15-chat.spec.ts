@@ -1,6 +1,13 @@
 import { test, expect, type Locator, type Page } from "@playwright/test";
 import { urls } from "../playwright.config";
 import { ready } from "./helpers";
+import { FIXTURE_NOW } from "../src/lib/server/fixture-clock";
+
+// The chat fixtures are dated from the one fixture clock, so the sidebar's date groups only
+// line up when the page clock is that same instant (M4.5a-2).
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(FIXTURE_NOW);
+});
 
 const SEED = "/chat?t=6f1c2a10-0000-4000-8000-000000000001";
 const sidebar = (page: Page) => page.getByRole("region", { name: "Recent chats" });
