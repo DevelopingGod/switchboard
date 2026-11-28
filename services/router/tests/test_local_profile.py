@@ -186,16 +186,37 @@ def test_every_local_deployment_carries_the_profiles_context_window():
 
     for name in ("small", "medium", "large", "none"):
         local_profile.set_active(name)
-        want = local_profile.active().num_ctx
+        prof = local_profile.active()
         reg = load_registry()
         locals_ = [a for a in reg.static_aliases() if a.provider == "ollama"]
         assert {a.alias for a in locals_} >= {"local", "private", "local-code", "local-think"}
         for a in locals_:
+            want = prof.ctx_for(a.alias)
             assert a.num_ctx == want, f"{name}/{a.alias}"
             assert deployment_spec(a, reg)[0]["num_ctx"] == want
-        _, _, params, _ = wildcard_spec(reg.providers["ollama"], num_ctx=want)
-        assert params["num_ctx"] == want
+        _, _, params, _ = wildcard_spec(reg.providers["ollama"], num_ctx=prof.num_ctx)
+        assert params["num_ctx"] == prof.num_ctx
     local_profile.set_active("small")
+
+
+def test_the_code_alias_gets_its_own_window_on_a_small_gpu():
+    """A coding agent's own prompt is around 9,500 tokens before it reads a file, so `local-code` is
+    given more room than the chat aliases (measured per model, docs/m45a2.md)."""
+    local_profile.set_active("small")
+    prof = local_profile.active()
+    assert prof.ctx_for("local-code") == 32768
+    assert prof.ctx_for("local") == prof.ctx_for("private") == prof.num_ctx == 8192
+    assert load_registry().alias("local-code")[0].num_ctx == 32768
+
+
+def test_num_ctx_aliases_may_only_name_local_aliases(tmp_path):
+    import yaml
+
+    raw = yaml.safe_load((get_settings().config_dir / "local-models.yaml").read_text())
+    raw["profiles"]["small"]["num_ctx_aliases"] = {"fast": 8192}
+    (tmp_path / "local-models.yaml").write_text(yaml.safe_dump(raw))
+    with pytest.raises(ValueError, match="num_ctx_aliases can only name"):
+        local_profile.load_profiles(tmp_path)
 
 
 def test_a_cloud_deployment_never_gets_a_context_window():

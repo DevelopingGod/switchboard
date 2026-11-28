@@ -22,13 +22,23 @@
 # classifier share CPU cores, so background jobs run one at a time and wait for any classification
 # (app/local_queue.py). Larger GPUs keep everything on the GPU.
 
-# Context window (`num_ctx`, M4.5a-2). **Ollama's own default is 2048 and it truncates anything longer
-# without saying so**, so every profile states a value and every `local*` deployment carries it (and so does
-# the `ollama/*` wildcard, which a manual private pick can use). Verified 2026-11-27 against LiteLLM
-# v1.108.8: a deployment's `num_ctx` arrives as `options.num_ctx` in Ollama's `/api/chat` body on the
-# `ollama_chat` path (LiteLLM's plain OpenAI-compatible `/v1` path would ignore it). The window costs KV-cache
-# memory, which on a small GPU competes with the model's own weights, so the small profile's value is
-# measured on the card rather than guessed (docs/m45a2.md).
+# Context window (`num_ctx`, M4.5a-2). **Ollama's own default is 2048**, and a longer prompt does not get a
+# shorter answer — it gets no answer: Ollama 0.40.17 refuses it with HTTP 400 "request (2932 tokens) exceeds
+# the available context size (2048 tokens)" (measured here; older versions cut the prompt instead, which is
+# worse). So every profile states a window and every `local*` deployment carries it, as does the `ollama/*`
+# wildcard a manual private pick can use. Verified 2026-11-27 against LiteLLM v1.108.8: a deployment's
+# `num_ctx` arrives as `options.num_ctx` in Ollama's `/api/chat` body on the `ollama_chat` path (LiteLLM's
+# plain OpenAI-compatible `/v1` path would ignore it).
+#
+# The window's KV cache competes with the model's own weights for VRAM, so these are measured on the card,
+# not guessed (RTX 3050 4 GB, Ollama 0.40.17, docs/m45a2.md):
+#
+#   qwen3:4b-instruct   2048 → 72% of it in GPU memory, and a 3.3k-token prompt is refused
+#                       4096 → 66%, 2.6 s   8192 → 55%, 3.0 s   16384 → 44% (5.1 GB), 3.4 s
+#   qwen2.5-coder:3b    8192 → 100%, 1.3 s  16384 → 81%, 1.5 s  32768 → 64% (3.4 GB), 2.0 s
+#
+# `num_ctx_aliases` gives one alias its own window. `local-code` gets a large one because a coding agent's
+# own system prompt is around 9,500 tokens before it has read a single file.
 
 arch_router: &arch hf.co/katanemo/Arch-Router-1.5B.gguf:Q4_K_M
 
@@ -68,7 +78,9 @@ profiles:
     tasks_options: { num_gpu: 0 }
     tasks_keep_alive: 1h
     max_loaded: 1            # the chat model alone holds the GPU
-    num_ctx: 8192            # measured on this card (docs/m45a2.md): see the table before changing it
+    num_ctx: 8192            # 55% of the chat model stays in GPU memory; 16384 drops it to 44%
+    num_ctx_aliases:
+      local-code: 32768      # qwen2.5-coder:3b holds this at 64% in GPU memory; an agent needs the room
   medium:
     label: 8–12 GB GPU
     min_vram_gb: 8

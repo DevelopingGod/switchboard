@@ -220,12 +220,73 @@ async def chat_bench(candidates: list[str]) -> None:
     print("\n".join(rows))
 
 
+async def ctx_bench(model: str, windows: list[int]) -> None:
+    """M4.5a-2: what a context window costs on this GPU.
+
+    Ollama defaults `num_ctx` to 2048 and truncates longer prompts in silence, so every local alias
+    declares one (config/local-models.yaml). The window's KV cache competes with the model's own weights
+    for VRAM, so the value a profile can afford is measured here rather than guessed:
+
+      docker compose -f deploy/docker-compose.yml run --rm --no-deps -v "$PWD/scripts:/scripts:ro" \\
+        router python /scripts/measure-local.py --ctx qwen3:4b-instruct-2507-q4_K_M 4096 8192 16384
+
+    Per window: how much of the model sits in GPU memory (`ollama ps`), the time to the answer, the
+    generation rate, and whether a prompt longer than the old 2048 default survives intact.
+    `OLLAMA_KV_CACHE_TYPE` is a setting of the Ollama *server*, so comparing q8_0 means restarting
+    Ollama with it set and running this again.
+    """
+    # A needle near the start of a long prompt: if the window is too small Ollama drops the beginning,
+    # so the answer is the honest test of whether the prompt arrived whole.
+    needle = "The passphrase is mulberry-17."
+    filler = ("The quick brown fox jumps over the lazy dog. " * 12 + "\n") * 24  # ~ 3.5k tokens
+    long_prompt = f"{needle}\n\n{filler}\nWhat is the passphrase? Answer with the passphrase only."
+    approx = len(long_prompt) // 4
+    print(f"## Context window on this machine — `{model}`\n")
+    print(f"Long prompt: {len(long_prompt)} characters, roughly {approx} tokens.\n")
+    print("| num_ctx | MiB total | MiB in GPU | in GPU | short answer | long answer | kept the start |")
+    print("|---|---|---|---|---|---|---|")
+    for n in windows:
+        await ollama.unload(model)
+        await asyncio.sleep(1)
+        t0 = time.monotonic()
+        try:
+            await ollama.chat(
+                model, [{"role": "user", "content": "Reply with the word ready."}],
+                timeout=300, keep_alive="5m", options={"num_ctx": n},
+            )
+        except Exception as e:  # noqa: BLE001 - a window the card can't hold is a result, not a crash
+            print(f"| {n} | — | — | — | {type(e).__name__} | — | — |")
+            continue
+        short_s = time.monotonic() - t0
+        loaded = next((m for m in (await ollama.ps() or []) if m.get("name", "").startswith(model)), {})
+        total, vram = loaded.get("size", 0), loaded.get("size_vram", 0)
+        t1 = time.monotonic()
+        try:
+            answer = await ollama.chat(
+                model, [{"role": "user", "content": long_prompt}],
+                timeout=600, keep_alive="5m", options={"num_ctx": n},
+            )
+            long_s, kept = time.monotonic() - t1, "mulberry-17" in answer
+            long_txt = f"{long_s:.1f} s"
+        except Exception as e:  # noqa: BLE001
+            long_txt, kept = type(e).__name__, False
+        print(
+            f"| {n} | {round(total / 2**20)} | {round(vram / 2**20)} | "
+            f"{100 * vram / max(1, total):.0f}% | {short_s:.1f} s | {long_txt} | {'yes' if kept else 'NO'} |"
+        )
+    await ollama.unload(model)
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--profile", default=None, help="default: the profile in system_meta, else `small`")
     ap.add_argument("--rounds", type=int, default=8)
     ap.add_argument("--chat", nargs="+", metavar="CANDIDATE", help="measure private chat speed instead")
+    ap.add_argument("--ctx", nargs="+", metavar="MODEL|N", help="M4.5a-2: what a context window costs here")
     args = ap.parse_args()
+    if args.ctx:
+        await ctx_bench(args.ctx[0], [int(x) for x in args.ctx[1:]] or [4096, 8192, 16384])
+        return
     if args.chat:
         await chat_bench(args.chat)
         return

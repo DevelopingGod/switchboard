@@ -33,8 +33,8 @@ def deployment_spec(d: AliasDeployment, registry: Registry) -> tuple[dict[str, A
     if d.num_retries is not None:
         params["num_retries"] = d.num_retries
     if d.num_ctx is not None and p.kind == "local":
-        # Ollama's context window. Without it Ollama uses 2048 and cuts the rest of the prompt off
-        # without saying so. It only works on the `ollama_chat` path (verified, see AliasDeployment).
+        # Ollama's context window. Without it Ollama uses 2048 and refuses any longer prompt. It only
+        # works on the `ollama_chat` path (verified, see AliasDeployment).
         params["num_ctx"] = d.num_ctx
     if d.order:
         params["order"] = d.order

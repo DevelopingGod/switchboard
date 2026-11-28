@@ -53,9 +53,15 @@ class Profile:
     # M2.5: a local model that can read images (private images never leave the machine). Not in `models`:
     # setup and doctor don't pull it on their own; it is pulled from Settings → Local models when wanted.
     vision: str | None = None
-    # M4.5a-2: the context window every `local*` deployment of this profile is given. Ollama's own default
-    # is 2048 and it truncates anything longer in silence, so each profile states a value its GPU can hold.
+    # M4.5a-2: the context window every `local*` deployment of this profile is given, and the aliases that
+    # need a different one (an agent's own prompt is ~9.5k tokens before it reads a single file, so
+    # `local-code` gets more). Ollama's own default is 2048 and anything longer is refused outright
+    # (0.40.17: HTTP 400 "exceeds the available context size"), so each profile states a value its GPU holds.
     num_ctx: int | None = None
+    num_ctx_aliases: dict[str, int] = field(default_factory=dict, compare=False)
+
+    def ctx_for(self, alias: str) -> int | None:
+        return self.num_ctx_aliases.get(alias, self.num_ctx)
 
     @property
     def tasks_on_gpu(self) -> bool:
@@ -89,6 +95,7 @@ class Profile:
             "models": self.models,
             "vision": self.vision,
             "num_ctx": self.num_ctx,
+            "num_ctx_aliases": dict(self.num_ctx_aliases),
         }
 
 
@@ -111,6 +118,12 @@ def load_profiles(config_dir: Path | None = None) -> tuple[dict[str, Profile], s
     data = yaml.safe_load(_path(config_dir).read_text()) or {}
     out: dict[str, Profile] = {}
     for name, p in (data.get("profiles") or {}).items():
+        bad = set(p.get("num_ctx_aliases") or {}) - set(LOCAL_ALIASES)
+        if bad:
+            raise ValueError(
+                f"local-models.yaml profile {name}: num_ctx_aliases can only name "
+                f"{', '.join(LOCAL_ALIASES)} (got {', '.join(sorted(bad))})"
+            )
         if not p.get("general"):
             raise ValueError(f"local-models.yaml profile {name}: `general` is required")
         if p.get("num_ctx") is None:
@@ -134,6 +147,10 @@ def load_profiles(config_dir: Path | None = None) -> tuple[dict[str, Profile], s
             tasks_keep_alive=p.get("tasks_keep_alive", "10m"),
             vision=p.get("vision"),
             num_ctx=_num_ctx(str(name), p.get("num_ctx")),
+            num_ctx_aliases={
+                str(k): _num_ctx(f"{name}.num_ctx_aliases.{k}", v)
+                for k, v in (p.get("num_ctx_aliases") or {}).items()
+            },
         )
     fallback = str(data.get("fallback") or "small")
     if fallback not in out:
@@ -179,7 +196,7 @@ def apply(aliases: list[AliasDeployment]) -> list[AliasDeployment]:
         "local-vision": prof.vision,
     }
     return [
-        replace(a, model=want[a.alias], num_ctx=prof.num_ctx or a.num_ctx)
+        replace(a, model=want[a.alias], num_ctx=prof.ctx_for(a.alias) or a.num_ctx)
         if a.alias in want and a.provider == "ollama"
         else a
         for a in aliases

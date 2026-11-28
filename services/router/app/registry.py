@@ -87,8 +87,9 @@ class AliasDeployment:
     order: int | None = None
     timeout: int | None = None
     num_retries: int | None = None  # overrides router_settings.num_retries for this deployment
-    # M4.5a-2: Ollama's context window for this deployment. Ollama defaults it to 2048 and silently
-    # truncates longer prompts, so every local alias declares one (config/local-models.yaml, per
+    # M4.5a-2: Ollama's context window for this deployment. Ollama defaults it to 2048 and a longer
+    # prompt is refused outright (0.40.17: HTTP 400 "exceeds the available context size"; older
+    # versions cut it instead), so every local alias declares one (config/local-models.yaml, per
     # profile, applied by app/local_profile.py). Verified 2026-11-27 against LiteLLM v1.108.8: a
     # deployment's `num_ctx` arrives as `options.num_ctx` in Ollama's /api/chat body — but only on the
     # `ollama_chat` path (the plain OpenAI-compatible /v1 endpoint ignores options).
