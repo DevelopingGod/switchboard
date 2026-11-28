@@ -1,0 +1,105 @@
+import AxeBuilder from "@axe-core/playwright";
+import { test, expect, type Page } from "@playwright/test";
+import { urls } from "../playwright.config";
+import { ready } from "./helpers";
+
+/**
+ * M4.5a-2: private projects (ADR 0020). The switch is in Settings → Projects, off by default, and
+ * turning it on while cloud jobs are live lists them and asks first. The rule itself lives in the
+ * router (services/router/tests/test_private_projects.py); this covers what the owner sees.
+ */
+
+// The mutating fixture server keeps its state for the whole run, and turning Private on genuinely ends
+// the project's live jobs — so these read as one story, in order, rather than pretending to be separate.
+test.describe.configure({ mode: "serial" });
+
+const M = urls.mutating;
+
+const projectCard = (page: Page, name: string) => page.getByRole("listitem").filter({ hasText: name }).first();
+const privateSwitch = (page: Page, name: string) =>
+  projectCard(page, name).getByRole("switch", { name: "Private project" });
+
+test.describe("private projects", () => {
+  test("is off by default and explains what it changes", async ({ page }) => {
+    await page.goto(`${urls.main}/settings/projects`);
+    await ready(page);
+    await expect(privateSwitch(page, "notes-app")).toHaveAttribute("aria-checked", "false");
+    await expect(projectCard(page, "notes-app")).toContainText("stays on this machine");
+  });
+
+  test("turning it on lists the live cloud jobs and does nothing until you confirm", async ({ page }) => {
+    await page.goto(`${M}/settings/projects`);
+    await ready(page);
+    const card = projectCard(page, "mathutils");
+    await privateSwitch(page, "mathutils").click();
+
+    const ask = card.getByRole("alertdialog");
+    await expect(ask).toContainText("running on a cloud agent");
+    await expect(ask.getByRole("listitem").first()).toContainText("#");
+    await expect(privateSwitch(page, "mathutils")).toHaveAttribute("aria-checked", "false"); // not yet
+
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(ask).toBeHidden();
+    await page.reload();
+    await ready(page);
+    await expect(privateSwitch(page, "mathutils")).toHaveAttribute("aria-checked", "false");
+  });
+
+  test("no serious or critical axe violations on the switch and its question", async ({ page }) => {
+    await page.goto(`${M}/settings/projects`);
+    await ready(page);
+    await privateSwitch(page, "mathutils").click();
+    await expect(projectCard(page, "mathutils").getByRole("alertdialog")).toBeVisible();
+    for (const scheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      const results = await new AxeBuilder({ page })
+        .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+        .include("main")
+        .analyze();
+      const bad = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+      expect(bad.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`)).toEqual([]);
+    }
+  });
+
+  test("confirming ends those jobs and the project stays private across a reload", async ({ page }) => {
+    await page.goto(`${M}/settings/projects`);
+    await ready(page);
+    const card = projectCard(page, "mathutils");
+    await privateSwitch(page, "mathutils").click();
+    const ask = card.getByRole("alertdialog");
+    await expect(ask.getByRole("listitem").first()).toBeVisible();
+    const listed = (await ask.getByRole("listitem").allInnerTexts())
+      .map((t) => Number(/#(\d+)/.exec(t)?.[1]))
+      .filter((n) => Number.isInteger(n));
+    expect(listed.length).toBeGreaterThan(0);
+
+    await ask.getByRole("button", { name: "Turn Private on" }).click();
+    await expect(privateSwitch(page, "mathutils")).toHaveAttribute("aria-checked", "true");
+    // Without a local agent a private project can run nothing, and the switch says where to fix that.
+    await expect(card).toContainText("No local agent is set up yet");
+    await expect(card).toContainText("Settings → Local models");
+
+    await page.reload();
+    await ready(page);
+    await expect(privateSwitch(page, "mathutils")).toHaveAttribute("aria-checked", "true");
+
+    // Each job it named has stopped or come back to you; none is still running.
+    for (const id of listed) {
+      await page.goto(`${M}/jobs/${id}`);
+      await ready(page);
+      await expect(page.getByRole("main")).not.toContainText("Running");
+    }
+  });
+
+  test("a project with no live jobs switches straight away, and off again", async ({ page }) => {
+    await page.goto(`${M}/settings/projects`);
+    await ready(page);
+    await privateSwitch(page, "notes-app").click();
+    await expect(privateSwitch(page, "notes-app")).toHaveAttribute("aria-checked", "true");
+    await privateSwitch(page, "notes-app").click();
+    await expect(privateSwitch(page, "notes-app")).toHaveAttribute("aria-checked", "false");
+    await page.reload();
+    await ready(page);
+    await expect(privateSwitch(page, "notes-app")).toHaveAttribute("aria-checked", "false");
+  });
+});

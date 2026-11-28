@@ -6,7 +6,7 @@ import { EmptyState } from "@/components/kit/EmptyState";
 import { GlassPanel } from "@/components/kit/GlassPanel";
 import { ProjectsScreen } from "@/components/jobs/ProjectsScreen";
 import { routerGet, routerGetAdmin } from "@/lib/server/router";
-import type { AccountsResponse, ProjectRow, ProjectWorktrees, SettingsView } from "@/lib/router-types";
+import type { AccountsResponse, AgentsResponse, ProjectRow, ProjectWorktrees, SettingsView } from "@/lib/router-types";
 import type { PackLibrary, ProjectPacks } from "@/lib/packs-types";
 import { t } from "@/i18n/strings";
 import { tJobs } from "@/i18n/jobs";
@@ -15,12 +15,15 @@ export const metadata: Metadata = { title: tJobs("projects.title") };
 
 export default async function Page() {
   await connection();
-  const [projects, settings, accounts, library] = await Promise.all([
+  const [projects, settings, accounts, library, agents] = await Promise.all([
     routerGetAdmin<{ projects: ProjectRow[] }>("/projects"),
     routerGet<SettingsView>("/settings"),
     routerGetAdmin<AccountsResponse>("/accounts"),
     routerGetAdmin<PackLibrary>("/packs"),
+    // M4.5a-2: a private project needs a local agent; the switch says so when there is none.
+    routerGetAdmin<AgentsResponse>("/agents"),
   ]);
+  const hasLocalAgent = agents.ok && agents.data.agents.some((a) => a.local && a.runnable);
   // Each project's copies and disk use come with the page, so nothing shifts when they arrive. The list is
   // the allowlist (a handful of folders); a project hostprobe can't read shows "unknown" instead.
   const worktrees = projects.ok
@@ -64,6 +67,7 @@ export default async function Page() {
           accounts={accounts.ok ? accounts.data.clis : []}
           library={library.ok ? library.data.packs : null}
           projectPacks={projectPacks}
+          hasLocalAgent={hasLocalAgent}
         />
       ) : (
         <GlassPanel as="section" tone="strong">

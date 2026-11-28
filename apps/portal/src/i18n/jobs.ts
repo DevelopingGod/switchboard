@@ -286,6 +286,20 @@ export const jobsStrings = {
     retentionHelp: "Per project. Older copies are removed (their branches stay); rejected, failed and stopped jobs never keep one. Default {n}.",
     unknownDisk: "Disk use unknown (the CLI detector isn’t answering).",
     invalidKeep: "Enter a whole number from 0 to 100.",
+    // M4.5a-2 (ADR 0020): the Private switch.
+    private: "Private project",
+    privateHelp:
+      "Everything for this project stays on this machine: only local agents, never a cloud agent or a paid model. Off by default.",
+    privateOn: "{name} is private now",
+    privateOff: "{name} is not private any more",
+    privateAffects: "{n} job(s) are running on a cloud agent",
+    privateAffectsHelp:
+      "Turning Private on ends them: a running job is stopped (its branch stays), the rest come back to you to review. Turning it off later does not restart them.",
+    privateConfirm: "Turn Private on",
+    privateStopped: "{n} stopped",
+    privateHandedBack: "{n} waiting for you",
+    privateNoLocalAgent:
+      "No local agent is set up yet, so a private project cannot run any job. Hire one on the Agents page, or set up a local model in Settings → Local models.",
   },
 } as const;
 

@@ -840,6 +840,8 @@ export interface AgentRow {
   /** M6.5: the agent's account (null = default), the paid-overflow agent, its usage windows. */
   account?: string | null;
   paid?: boolean;
+  /** M4.5a-2 (ADR 0020): talks only to a local model, so a private project may use it. */
+  local?: boolean;
   subscription?: SubscriptionView | null;
 }
 
@@ -893,6 +895,19 @@ export interface ProjectRow {
   jobs: number;
   /** M6.5: {cli: account} this project's new jobs use. */
   accounts?: Record<string, string>;
+  /** M4.5a-2 (ADR 0020): everything for this project stays on this machine — local agents only. */
+  private?: boolean;
+}
+
+/** M4.5a-2: the live jobs turning Private on would end, shown before anything is stopped. */
+export interface PrivateImpact {
+  private: boolean;
+  jobs: { id: number; title: string; agent: string; status: string; action: "stopped" | "needs_you" }[];
+}
+
+export interface PrivateResult extends ProjectRow {
+  stopped: number[];
+  handed_back: number[];
 }
 
 export interface ProjectWorktrees {

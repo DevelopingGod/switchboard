@@ -138,6 +138,8 @@ def _agent_json(
         "monthly_budget_list_usd": monthly,
         "account": a.account,
         "paid": a.paid,
+        # M4.5a-2 (ADR 0020): only a local agent may work in a private project.
+        "local": a.local,
         "subscription": None,  # filled by the caller: the usage window of the agent's account (M6.5)
     }
 
