@@ -95,6 +95,9 @@ class AgentDef:
     # and whether it is the paid-overflow agent (runs only for a job you confirmed as paid).
     account: str | None = None
     paid: bool = False
+    # M4.5a-2 (ADR 0020): this agent only ever talks to a local model, so a private project may use it.
+    # The loader refuses `local: true` unless the agent's model really is a local-only alias.
+    local: bool = False
     edited: bool = False  # a built-in agent with saved changes ("Reset to default" removes them)
 
     @property
@@ -351,14 +354,84 @@ def parse(data: dict[str, Any]) -> AgentRegistry:
             note=a.get("note"),
             models=tuple(str(m) for m in (a.get("models") or ([a["model"]] if a.get("model") else []))),
             paid=bool(a.get("paid")),
+            local=bool(a.get("local")),
         )
         if agents[aid].paid and (runner != "process" or a.get("permissions") != "opencode"):
             raise AgentsConfigError(
                 f"agents.yaml {aid}: a paid agent runs OpenCode through LiteLLM (process)"
             )
+        if agents[aid].local:
+            if agents[aid].paid:
+                raise AgentsConfigError(f"agents.yaml {aid}: an agent is either local or paid, not both")
+            if runner != "process" or a.get("permissions") != "opencode":
+                raise AgentsConfigError(
+                    f"agents.yaml {aid}: a local agent runs OpenCode through LiteLLM (process)"
+                )
+            why = _not_local_only(a.get("model"))
+            if why:
+                raise AgentsConfigError(f"agents.yaml {aid}: {why}")
     if not agents:
         raise AgentsConfigError("agents.yaml: no agents")
     return AgentRegistry(defaults, levels, agents, clis=clis)
+
+
+def _not_local_only(model: object) -> str | None:
+    """Why `model` is not a local-only LiteLLM alias, or None (ADR 0020).
+
+    A `local: true` agent is the one thing a private project is allowed to run, so the claim is checked
+    against the real config rather than trusted: the alias must exist, **every** deployment behind it must
+    come from a provider whose privacy is `local`, and LiteLLM must not be told to fall back from it to
+    another alias. A typo (`locla-code`) or a later edit that points the alias at a cloud provider fails
+    here, at load, instead of sending a private project's code off the machine."""
+    from app.registry import load_registry
+
+    if not isinstance(model, str) or not model:
+        return "a local agent needs `model` set to a local LiteLLM alias (such as local-code)"
+    if "/" in model:
+        return (
+            f"`model: {model}` names a deployment directly; a local agent uses a local alias "
+            "(such as local-code), so the local-model profile stays in charge"
+        )
+    try:
+        reg = load_registry()
+    except (OSError, ValueError) as e:  # a broken providers.yaml is reported by its own loader
+        return f"providers.yaml could not be read to check `model: {model}` ({e})"
+    deployments = reg.alias(model)
+    if not deployments:
+        return f"`model: {model}` is not an alias in providers.yaml"
+    cloud = sorted(
+        {d.provider for d in deployments if (p := reg.get(d.provider)) is None or p.privacy != "local"}
+    )
+    if cloud:
+        return (
+            f"`model: {model}` is served by {', '.join(cloud)}, which is not local. A local agent may "
+            "only use an alias whose every deployment has privacy: local"
+        )
+    leaves = _alias_fallbacks(model)
+    if leaves:
+        return (
+            f"config/litellm.yaml makes `{model}` fall back to {', '.join(leaves)}, so a run could leave "
+            "the machine. A local alias must have no fallbacks"
+        )
+    return None
+
+
+def _alias_fallbacks(alias: str) -> list[str]:
+    """The aliases config/litellm.yaml would fall back to from `alias` (normally none for local ones)."""
+    import yaml
+
+    path = get_settings().config_dir / "litellm.yaml"
+    try:
+        raw = yaml.safe_load(path.read_text()) or {}
+    except (OSError, ValueError):
+        return []
+    out: list[str] = []
+    for entry in (raw.get("router_settings") or {}).get("fallbacks") or []:
+        if isinstance(entry, dict):
+            for name, targets in entry.items():
+                if str(name) == alias:
+                    out += [str(t) for t in (targets or [])]
+    return out
 
 
 USAGE_SOURCES = {"stream_event", "session_file"}
@@ -451,11 +524,17 @@ def _apply(a: AgentDef, row: dict[str, Any]) -> AgentDef:
         return float(v) if v is not None else None
 
     projects = row.get("allowed_project_ids")
+    # A local agent's model can only ever be a local-only alias (ADR 0020). `fleet.hire`/`edit` already
+    # refuse anything outside the template's `models`; this keeps the promise even for a row that reached
+    # the table another way (a hand-edited database, or an agents.yaml that changed under it).
+    model = row.get("model") or a.model
+    if a.local and model != a.model and _not_local_only(model):
+        model = a.model
     return replace(
         a,
         label=row.get("label") or a.label,
         role=row.get("role") or None,
-        model=row.get("model") or a.model,
+        model=model,
         default_autonomy=row.get("default_autonomy"),
         monthly_list_usd=num(row.get("monthly_list_usd")),
         allowed_projects=tuple(int(p) for p in projects) if projects is not None else None,

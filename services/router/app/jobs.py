@@ -145,12 +145,33 @@ async def agent_spent_today(session: AsyncSession, agent_id: str) -> float:
     return await agent_spent_since(session, agent_id, day_start())
 
 
+PAID_IN_PRIVATE = (
+    "Private project — paid overflow sends the work to a cloud model, so it is off for this project."
+)
+NO_LOCAL_AGENT = (
+    "Private project — no local agent is available. Hire one on Agents, or set up a local model in "
+    "Settings → Local models."
+)
+
+
+def private_block(reg: AgentRegistry, agent: AgentDef, project: Project) -> str | None:
+    """Why `agent` may not work in a private project, or None (ADR 0020).
+
+    A private project runs on this machine only, so the one thing it accepts is an agent the config
+    declares `local: true` (and the loader has already proved talks to a local-only alias)."""
+    if not project.private or agent.local:
+        return None
+    if any(a.local and a.runnable for a in reg.agents.values()):
+        return "Private project — choose a local agent"
+    return NO_LOCAL_AGENT
+
+
 async def agent_check(
     session: AsyncSession,
     reg: AgentRegistry,
     agent: AgentDef,
     level: Level,
-    project_id: int,
+    project: Project,
     clis: dict[str, Any],
     bwrap: bool | None,
     *,
@@ -159,11 +180,17 @@ async def agent_check(
     paid: bool = False,
 ) -> str | None:
     """Why `agent` can't take a job at `level` in this project now, or None. One rule set for the
-    preview, the create check and the start (fallback) choice, so the preview says what will happen.
+    preview, the create check and **every** run launch, so the preview says what will happen.
 
     M6.5: the account must exist and be logged in; a subscription window that is used up (or nearly, for
     light work) is a `subscriptions.WindowReason`, which lets the job wait for the reset instead of failing.
-    The paid-overflow agent only runs for a job you confirmed as paid."""
+    The paid-overflow agent only runs for a job you confirmed as paid.
+    M4.5a-2 (ADR 0020): a private project takes local agents only. The whole `Project` is passed rather
+    than its id so this rule cannot be forgotten at a call site."""
+    project_id = project.id
+    why_private = private_block(reg, agent, project)
+    if why_private:
+        return why_private
     if agent.paid and not paid:
         return f"{agent.label} runs only when you confirm paid overflow for a job"
     if paid and not agent.paid:
@@ -351,6 +378,8 @@ async def create(
         raise JobError(400, "Level 3 needs a budget for this job (budget_list_usd)")
     paid = paid_budget_usd is not None
     if paid:
+        if project.private:
+            raise JobError(409, PAID_IN_PRIVATE)
         chain = [paid_agent(reg).id]
         try:
             await overflow.check(session, float(paid_budget_usd or 0))
@@ -359,6 +388,13 @@ async def create(
     known = [a for a in chain if a in reg.agents and (paid or not reg.agents[a].paid)]
     if not known:
         raise JobError(400, "none of these agents is in config/agents.yaml")
+    if project.private:
+        # The whole chain, not just the first agent: a cloud fallback would leave the machine later.
+        blocked = [(reg.agents[a], private_block(reg, reg.agents[a], project)) for a in known]
+        first = next(((a, why) for a, why in blocked if why), None)
+        if first is not None:
+            agent, why = first
+            raise JobError(409, why if why == NO_LOCAL_AGENT else f"{agent.label}: {why}")
     bound = chain_accounts(reg, known, project)  # raises if one CLI would use two accounts
     if flow:  # M4.5a: every agent that may take the job must be able to run the workflow
         if paid:
@@ -485,7 +521,7 @@ async def preview(
             continue
         acct = bound.get(agent.cli) if reg.subscription(agent) else None
         why = await agent_check(
-            session, reg, agent, level, project.id, clis, bwrap, account=acct, light=light, paid=paid
+            session, reg, agent, level, project, clis, bwrap, account=acct, light=light, paid=paid
         )
         cli = reg.subscription(agent)
         window = None
@@ -515,6 +551,8 @@ async def preview(
     problem = None
     if chain_problem:
         problem = chain_problem
+    elif paid and project.private:
+        problem = PAID_IN_PRIVATE  # the private rule wins over "overflow is off": it is the real reason
     elif paid:
         try:
             await overflow.check(session, float(paid_budget_usd or 0))
@@ -709,7 +747,7 @@ async def _maybe_start(session: AsyncSession, pc: Paperclip, job: Job) -> None:
                 reg,
                 agent,
                 level,
-                job.project_id,
+                project,
                 clis,
                 bwrap,
                 account=acct,
@@ -758,6 +796,19 @@ async def _maybe_start(session: AsyncSession, pc: Paperclip, job: Job) -> None:
             if why is not None:
                 await _wait(session, pc, job, why.until, str(why), interrupted=False)
                 return
+    # M4.5a-2 (ADR 0020): checked before **every** run launch, not only when the job was created — each
+    # level, each flow step, each retry and the resume after a usage reset come back through here. A
+    # project that became private between two runs stops the job instead of sending the next one to the
+    # cloud. The switch itself already stopped what was running; this catches anything in flight.
+    current = reg.agents.get(job.agent)
+    if current is not None:
+        why = private_block(reg, current, project)
+        if why:
+            # Whatever the job already produced is still reviewable: an edit job that has run offers its
+            # diff, anything else its result.
+            gate = "diff" if job.started_at and level.review == "diff" else "result"
+            await _gate(session, pc, job, gate, f"Project became private. {why}")
+            return
     if await _busy(session, job.agent, job.id):
         return  # waits in the queue
     agent = reg.agents[job.agent]
@@ -1764,8 +1815,9 @@ async def reroute(session: AsyncSession, pc: Paperclip, job: Job, agent_id: str)
     project = await session.get(Project, job.project_id)
     acct = accounts.resolve(reg, agent, project)
     clis, bwrap = await host_facts()
+    assert project is not None
     why = await agent_check(
-        session, reg, agent, reg.levels[job.autonomy], job.project_id, clis, bwrap, account=acct
+        session, reg, agent, reg.levels[job.autonomy], project, clis, bwrap, account=acct
     )
     if why:
         raise JobError(409, str(why))
@@ -1785,6 +1837,9 @@ async def use_paid(session: AsyncSession, pc: Paperclip, job: Job, budget_usd: f
     """ "Use paid overflow" for a job waiting on a limit, after you confirmed "Paid — up to $X"."""
     if not _waiting_on_limit(job):
         raise JobError(409, f"Job {job.id} isn't waiting for a usage limit (it is {job.status})")
+    project = await session.get(Project, job.project_id)
+    if project is not None and project.private:
+        raise JobError(409, PAID_IN_PRIVATE)
     try:
         await overflow.check(session, budget_usd)
     except overflow.OverflowError as e:
@@ -1802,6 +1857,24 @@ async def use_paid(session: AsyncSession, pc: Paperclip, job: Job, budget_usd: f
     await event(session, job, "paid_overflow", previous=previous, budget=budget_usd, by="you")
     await session.commit()
     await _issue(pc, session, job)
+
+
+async def became_private(session: AsyncSession, pc: Paperclip, job: Job) -> None:
+    """The project this job runs in was just switched to Private, and this job's agent is a cloud one
+    (ADR 0020). Nothing more of it runs: a job in the middle of a run is stopped like any other stopped
+    job (its worktree goes, its branch stays), and one that is between runs or waiting is handed back to
+    you with the reason, so what it already wrote stays reviewable. Turning Private off does not restart
+    it — you start what you want again yourself."""
+    reason = "Project became private, so this job stopped: it was running on a cloud agent."
+    await event(session, job, "became_private", agent=job.agent, status=job.status)
+    if job.status == "running":
+        await stop(session, pc, job, by="the Private switch — the project became private")
+        return
+    await _decline_paperclip_approval(pc, job, "Project became private in Switchboard")
+    job.resume_at, job.paperclip_approval_id = None, None
+    level = load_agents().levels.get(job.autonomy)
+    gate = "diff" if job.started_at and level is not None and level.review == "diff" else "result"
+    await _gate(session, pc, job, gate, reason)
 
 
 async def sweep_overflow(session: AsyncSession) -> int:

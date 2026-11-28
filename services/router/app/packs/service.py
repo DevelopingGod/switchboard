@@ -207,6 +207,10 @@ def check_flow(value: str | None, project: Project, agent: AgentDef, autonomy: i
         return f"{pack.name} isn't set up for {agent.label} in this project (Settings → Projects)"
     if autonomy < 1:
         return f"{flow.label} writes files, so it needs autonomy 1 or more"
+    if project.private and not agent.local:
+        # A flow runs one agent per step, so a cloud host would send the project's code out at that step
+        # (ADR 0020). The same sentence the job paths use.
+        return "Private project — choose a local agent"
     return None
 
 

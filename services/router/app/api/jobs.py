@@ -299,6 +299,9 @@ async def create_job(body: JobIn, session: AsyncSession = Depends(get_session)) 
         autonomy=autonomy,
         intent=dec.intent,
         status="running",
+        # M4.5a-2 (ADR 0020): a private project's work is private everywhere, so Activity and Metrics
+        # keep its titles to themselves exactly as they do for a private chat.
+        private=project.private,
         decision_json={
             **dec.as_dict(),
             "from_request_id": body.from_request_id,

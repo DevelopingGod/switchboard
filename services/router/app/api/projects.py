@@ -8,6 +8,7 @@ the retention rule.
 
 from __future__ import annotations
 
+import logging
 import urllib.parse
 from typing import Any
 
@@ -20,6 +21,9 @@ from app import accounts, fleet, hostprobe_client, jobs
 from app.db import get_session
 from app.deps import require_admin
 from app.models import Job, Project
+from app.paperclip import Paperclip
+
+log = logging.getLogger("app.api.projects")
 
 router = APIRouter(tags=["projects"], dependencies=[Depends(require_admin)])
 
@@ -35,6 +39,14 @@ class ProjectIn(BaseModel):
     name: str | None = Field(default=None, max_length=120)
 
 
+class PrivateIn(BaseModel):
+    """`private` on means everything for this project stays on this machine (ADR 0020). Turning it on
+    while cloud jobs are live needs `confirm`, because those jobs are stopped or handed back to you."""
+
+    private: bool
+    confirm: bool = False
+
+
 def project_json(p: Project, active: int = 0, total: int = 0) -> dict[str, Any]:
     return {
         "id": p.id,
@@ -46,6 +58,7 @@ def project_json(p: Project, active: int = 0, total: int = 0) -> dict[str, Any]:
         "active_jobs": active,
         "jobs": total,
         "accounts": p.accounts or {},  # M6.5: {cli: account} this project's jobs use (wins over the agent's)
+        "private": bool(p.private),  # M4.5a-2 (ADR 0020): local agents and local models only
     }
 
 
@@ -174,3 +187,93 @@ async def set_accounts(
     p.accounts = chosen or None
     await session.commit()
     return project_json(p)
+
+
+@router.get("/projects/{project_id}/private-impact")
+async def private_impact(
+    project_id: int, session: AsyncSession = Depends(get_session)
+) -> dict[str, Any]:
+    """What turning Private on would do to this project's live jobs (ADR 0020). The switch shows this
+    list and asks before anything is stopped."""
+    p = await session.get(Project, project_id)
+    if p is None or p.removed_at is not None:
+        raise HTTPException(404, "no such project")
+    reg = await fleet.refresh(session)
+    return {"private": bool(p.private), **await _impact(session, reg, p)}
+
+
+async def _impact(session: AsyncSession, reg: Any, p: Project) -> dict[str, Any]:
+    """The live jobs a private switch would end, split into the ones that are running right now (stopped)
+    and the ones that have not started their next run (handed back to you).
+
+    This answers "what *would* happen", so it asks whether each job's agent is local rather than going
+    through `jobs.private_block` (which says nothing until the project already is private)."""
+    rows = (
+        await session.scalars(
+            select(Job).where(Job.project_id == p.id, Job.status.in_(jobs.ACTIVE)).order_by(Job.id)
+        )
+    ).all()
+    # A job whose agent has since left the fleet counts too: it can't be proved local any more.
+    affected = [j for j in rows if not getattr(reg.agents.get(j.agent), "local", False)]
+    return {
+        "jobs": [
+            {
+                "id": j.id,
+                "title": j.title,
+                "agent": reg.label(j.agent),
+                "status": j.status,
+                "action": "stopped" if j.status == "running" else "needs_you",
+            }
+            for j in affected
+        ]
+    }
+
+
+@router.put("/projects/{project_id}/private")
+async def set_private(
+    project_id: int, body: PrivateIn, session: AsyncSession = Depends(get_session)
+) -> dict[str, Any]:
+    """Turn this project's Private switch on or off (ADR 0020).
+
+    On: only agents declared `local: true` may work here, paid overflow is refused, and the project's
+    jobs are recorded as private. Live jobs on a cloud agent are listed first and need `confirm`: the
+    running one is stopped, the rest are handed back to you ("Project became private"). Off again does
+    not restart them."""
+    p = await session.get(Project, project_id)
+    if p is None or p.removed_at is not None:
+        raise HTTPException(404, "no such project")
+    reg = await fleet.refresh(session)
+    if bool(p.private) == body.private:
+        return {**project_json(p), "stopped": [], "handed_back": []}
+    impact = await _impact(session, reg, p) if body.private else {"jobs": []}
+    if impact["jobs"] and not body.confirm:
+        raise HTTPException(
+            409,
+            {
+                "code": "private_affects_jobs",
+                "message": (
+                    f"{len(impact['jobs'])} job(s) in this project are running on a cloud agent. "
+                    "Turning Private on stops them."
+                ),
+                "jobs": impact["jobs"],
+            },
+        )
+    p.private = body.private
+    await session.commit()
+    stopped, handed_back = [], []
+    if body.private and impact["jobs"]:
+        pc = Paperclip()
+        try:
+            for row in impact["jobs"]:
+                job = await session.get(Job, row["id"])
+                if job is None or job.status in jobs.TERMINAL:
+                    continue
+                try:
+                    await jobs.became_private(session, pc, job)
+                except Exception:  # noqa: BLE001 - one stubborn job must not block the switch
+                    log.exception("project %s: job %s not ended cleanly", p.id, job.id)
+                    continue
+                (stopped if row["action"] == "stopped" else handed_back).append(job.id)
+        finally:
+            await pc.aclose()
+    return {**project_json(p), "stopped": stopped, "handed_back": handed_back}
