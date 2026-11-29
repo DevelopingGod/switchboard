@@ -142,7 +142,60 @@ async def test_litellm_restart_mid_test_resyncs_without_user_action(
     await _until(lambda: sync.state.litellm_up is False)
     litellm.restart(wipe=True)  # ... and comes back with an empty DB
     await _until(lambda: _names(litellm) == before and "sb-groq" in litellm.credentials)
-    assert sync.state.status == "ok" and sync.state.last_reason == "LiteLLM came back (restart)"
+    # What this test is about: the gateway repaired itself and nobody was asked to do anything.
+    # It deliberately does *not* assert which reason the winning pass carried. Several passes race here
+    # (the retry, the liveness probe, the drift check) and any of them may be the one that repairs it;
+    # asserting a label made this test fail about 1 run in 10 (M4.5a-2). The naming of a comeback is
+    # tested on its own below, without the loop.
+    assert sync.state.status == "ok" and sync.state.litellm_up is True
+    assert sync.state.recent and sync.state.recent[-1]["ok"]
+    assert not any(r["reason"] == "requested" for r in sync.state.recent)  # no user action
+
+
+async def test_a_comeback_is_named_whichever_probe_notices_it(litellm):
+    """`check_once` and the retry loop both probe liveness; whichever sees LiteLLM return must be the one
+    that names it, and only once. Deterministic: no background loop, no timing (M4.5a-2)."""
+    sync.reset()
+    admin = LiteLLMAdmin()
+    try:
+        assert await sync.check_once(None, admin) is None  # first probe: up, nothing to report
+        litellm.down = True
+        assert await sync.check_once(None, admin) is None and sync.state.litellm_up is False
+        litellm.down = False
+        assert await sync.check_once(None, admin) == sync.CAME_BACK
+        assert sync.state.litellm_up is True
+        assert await sync.check_once(None, admin) is None  # the edge is consumed, not repeated
+
+        # The same edge seen from the retry side, where `saw` is called directly.
+        litellm.down = True
+        assert sync.state.saw(await admin.alive()) is False
+        litellm.down = False
+        assert sync.state.saw(await admin.alive()) is True
+        assert sync.state.saw(await admin.alive()) is False
+    finally:
+        await admin.aclose()
+
+
+async def test_the_sync_history_keeps_the_last_passes_and_is_bounded():
+    sync.reset()
+    for i in range(sync.RECENT_KEPT + 5):
+        sync.state.note(f"pass {i}", ok=True)
+    assert len(sync.state.recent) == sync.RECENT_KEPT
+    assert sync.state.recent[-1]["reason"] == f"pass {sync.RECENT_KEPT + 4}"
+    assert sync.state.did(f"pass {sync.RECENT_KEPT + 4}") and not sync.state.did("pass 0")
+    sync.state.note("a failure", ok=False, error="boom")
+    assert not sync.state.did("a failure")  # only a successful pass counts
+
+
+async def test_liveness_is_recorded_while_a_sync_keeps_failing(litellm, providers_ok, background):
+    """While retries run, `check_once` is not called — so the retry path must record liveness itself, or
+    Status and doctor keep claiming LiteLLM is up exactly when it is down (M4.5a-2)."""
+    await _until(lambda: sync.state.status == "ok")
+    litellm.down = True
+    await _until(lambda: sync.state.litellm_up is False)
+    assert sync.state.status in ("retrying", "ok")
+    litellm.down = False
+    await _until(lambda: sync.state.litellm_up is True and sync.state.status == "ok")
 
 
 async def test_missing_deployment_is_restored_by_the_drift_check(client, litellm, providers_ok, background):

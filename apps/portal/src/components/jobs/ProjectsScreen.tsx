@@ -2,15 +2,24 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { FolderGit2, FolderPlus, HardDrive, Trash2 } from "lucide-react";
+import { FolderGit2, FolderPlus, HardDrive, Lock, Trash2 } from "lucide-react";
 import { GlassPanel } from "@/components/kit/GlassPanel";
 import { EmptyState } from "@/components/kit/EmptyState";
 import { useToast } from "@/components/kit/Toast";
 import { Button } from "@/components/ui/button";
-import { addProject, cleanupProject, loadWorktrees, removeProject, setProjectAccounts } from "@/app/jobs/actions";
+import { Switch } from "@/components/ui/switch";
+import {
+  addProject,
+  cleanupProject,
+  loadPrivateImpact,
+  loadWorktrees,
+  removeProject,
+  setProjectAccounts,
+  setProjectPrivate,
+} from "@/app/jobs/actions";
 import { saveSettings } from "@/app/settings/actions";
 import { bytes } from "@/lib/job-format";
-import type { AccountsResponse, ProjectRow, ProjectWorktrees } from "@/lib/router-types";
+import type { AccountsResponse, PrivateImpact, ProjectRow, ProjectWorktrees } from "@/lib/router-types";
 import { tJobs } from "@/i18n/jobs";
 import { tSubs } from "@/i18n/subscriptions";
 import { ProjectPacksBlock } from "@/components/packs/ProjectPacksBlock";
@@ -21,6 +30,7 @@ function ProjectItem({
   onRemoved,
   initial,
   accounts,
+  hasLocalAgent,
   library,
   packs,
 }: {
@@ -28,6 +38,7 @@ function ProjectItem({
   onRemoved: () => void;
   initial: ProjectWorktrees | null | undefined;
   accounts: AccountsResponse["clis"];
+  hasLocalAgent: boolean;
   library: PackRow[] | null;
   packs: ProjectPacks["packs"] | null | undefined;
 }) {
@@ -135,6 +146,7 @@ function ProjectItem({
             </Button>
           )}
         </div>
+        <ProjectPrivate p={p} hasLocalAgent={hasLocalAgent} onError={setError} />
         <ProjectAccounts p={p} clis={accounts} onError={setError} />
         {library && <ProjectPacksBlock projectId={p.id} library={library} initial={packs ?? null} />}
         {error && (
@@ -144,6 +156,124 @@ function ProjectItem({
         )}
       </GlassPanel>
     </li>
+  );
+}
+
+/**
+ * M4.5a-2 (ADR 0020): the Private switch. Everything for a private project stays on this machine — the
+ * router refuses a cloud agent, a cloud model and paid overflow, whatever the UI shows. Turning it on
+ * while cloud jobs are live lists them and asks first, because confirming ends them.
+ */
+function ProjectPrivate({
+  p,
+  hasLocalAgent,
+  onError,
+}: {
+  p: ProjectRow;
+  hasLocalAgent: boolean;
+  onError: (e: string | null) => void;
+}) {
+  const { push } = useToast();
+  const ids = React.useId();
+  const [busy, setBusy] = React.useState(false);
+  const [asking, setAsking] = React.useState<PrivateImpact["jobs"] | null>(null);
+
+  // The switch shows the server's answer, with the value being saved laid over it until the server
+  // agrees. Saving revalidates this page, so a fresh `p` arrives a moment later; holding the state
+  // locally instead would leave two copies of the truth to keep in step.
+  const [pending, setPending] = React.useState<boolean | null>(null);
+  if (pending !== null && pending === !!p.private) setPending(null);
+  const on = pending ?? !!p.private;
+
+  const apply = async (next: boolean, confirm: boolean) => {
+    setBusy(true);
+    onError(null);
+    const r = await setProjectPrivate(p.id, next, confirm);
+    setBusy(false);
+    if (!r.ok) {
+      setPending(null); // back to whatever the server says
+      onError(r.error);
+      return false;
+    }
+    setAsking(null);
+    setPending(next);
+    const counts = [
+      r.data.stopped.length ? tJobs("projects.privateStopped", { n: r.data.stopped.length }) : null,
+      r.data.handed_back.length ? tJobs("projects.privateHandedBack", { n: r.data.handed_back.length }) : null,
+    ].filter(Boolean);
+    push({
+      tone: "success",
+      title: next ? tJobs("projects.privateOn", { name: p.name }) : tJobs("projects.privateOff", { name: p.name }),
+      body: counts.length ? counts.join(" · ") : undefined,
+    });
+    return true;
+  };
+
+  const toggle = async (next: boolean) => {
+    setPending(next);
+    if (!next) {
+      await apply(false, false);
+      return;
+    }
+    const impact = await loadPrivateImpact(p.id);
+    if (impact.ok && impact.data.jobs.length > 0) {
+      setAsking(impact.data.jobs);
+      setPending(null); // not yet: the switch goes back to the server's answer until you confirm
+      return;
+    }
+    await apply(true, false);
+  };
+
+  return (
+    <div className="grid gap-2">
+      <div className="flex items-start justify-between gap-4">
+        <div className="grid gap-0.5">
+          <span id={`${ids}-label`} className="flex items-center gap-2 text-sm font-semibold">
+            <Lock aria-hidden className="size-4 text-ink-muted" />
+            {tJobs("projects.private")}
+          </span>
+          <span id={`${ids}-help`} className="text-[0.8125rem] text-ink-muted">
+            {tJobs("projects.privateHelp")}
+          </span>
+        </div>
+        <Switch
+          checked={on}
+          disabled={busy}
+          aria-labelledby={`${ids}-label`}
+          aria-describedby={`${ids}-help`}
+          onCheckedChange={toggle}
+        />
+      </div>
+      {on && !hasLocalAgent && (
+        <p className="text-[0.8125rem] text-warn">{tJobs("projects.privateNoLocalAgent")}</p>
+      )}
+      {asking && (
+        <div role="alertdialog" aria-labelledby={`${ids}-ask`} className="grid gap-2 rounded-2xl border border-warn/40 p-3">
+          <p id={`${ids}-ask`} className="text-sm font-semibold">
+            {tJobs("projects.privateAffects", { n: asking.length })}
+          </p>
+          <ul className="grid gap-1 text-[0.8125rem] text-ink-muted">
+            {asking.map((j) => (
+              <li key={j.id}>
+                <a href={`/jobs/${j.id}`} className="text-accent-strong underline underline-offset-4">
+                  #{j.id} {j.title}
+                </a>{" "}
+                · {j.agent} · {j.status}
+              </li>
+            ))}
+          </ul>
+          <p className="text-[0.8125rem] text-ink-muted">{tJobs("projects.privateAffectsHelp")}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="danger" loading={busy} onClick={() => void apply(true, true)}>
+              {tJobs("projects.privateConfirm")}
+            </Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(null)}>
+              {tJobs("fleet.cancel")}
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -199,6 +329,7 @@ export function ProjectsScreen({
   accounts = [],
   library = null,
   projectPacks = {},
+  hasLocalAgent = false,
 }: {
   initial: ProjectRow[];
   /** Per project id: its copies (null = hostprobe couldn't say). */
@@ -210,6 +341,8 @@ export function ProjectsScreen({
   /** M4.5a: the pack library and each project's pack settings. */
   library?: PackRow[] | null;
   projectPacks?: Record<number, ProjectPacks["packs"] | null>;
+  /** M4.5a-2: whether any agent in the fleet is local-only; a private project cannot run jobs without one. */
+  hasLocalAgent?: boolean;
 }) {
   const router = useRouter();
   const { push } = useToast();
@@ -301,6 +434,7 @@ export function ProjectsScreen({
               key={p.id}
               p={p}
               accounts={accounts}
+              hasLocalAgent={hasLocalAgent}
               initial={worktrees[p.id]}
               library={library}
               packs={projectPacks[p.id]}

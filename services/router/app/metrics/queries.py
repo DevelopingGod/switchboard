@@ -373,6 +373,8 @@ async def budgets(session: AsyncSession, now: datetime | None = None) -> dict[st
 
 # --- per-request list (privacy: titles and job names only, never content) -------------------------
 PRIVATE_LABEL = "Private chat"
+# M4.5a-2 (ADR 0020): a job in a private project is labelled like a private chat, not by its name.
+PRIVATE_JOB_LABEL = "Private project"
 KIND_ROW_LABELS = {"aux": "Title or summary", "test": "Model test", "external": "Another LiteLLM client"}
 
 
@@ -426,7 +428,11 @@ async def top_requests(
     for x in rows:
         kind = x.kind or "chat"
         if x.job_id is not None:
-            label = secrets.redact(" ".join((x.job_title or "").split()))[:120] or f"Job {x.job_id}"
+            label = (
+                PRIVATE_JOB_LABEL
+                if x.private
+                else secrets.redact(" ".join((x.job_title or "").split()))[:120] or f"Job {x.job_id}"
+            )
         elif kind in ("chat", "media") and x.request_id is not None:
             label = safe_title(x.title, bool(x.private))
         else:

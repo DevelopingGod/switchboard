@@ -2,6 +2,7 @@ import "server-only";
 import * as attachmentFixtures from "./attachments-fixtures";
 import type { Result } from "./router";
 import type { AttachmentInfo, ChatMessage, ChatThread, RouteInfo, TargetsResponse, TargetModel } from "../router-types";
+import { day, nowIso } from "./fixture-clock";
 
 /**
  * PORTAL_DATA=fixture: an in-memory fake of the router's chat API with deterministic streaming
@@ -31,14 +32,9 @@ interface Store {
 }
 
 const g = globalThis as unknown as { __sbChat?: Store };
-/** Fixture times are relative to server start (local time), so the sidebar's Today / Yesterday /
- * Previous 7 days / Older groups are the same on every run (M1.5). */
-const day = (offset: number, hour = 9, minute = 0) => {
-  const d = new Date();
-  d.setHours(hour, minute, 0, 0);
-  d.setDate(d.getDate() + offset);
-  return d.toISOString();
-};
+/** Fixture times are relative to the one fixture clock (`fixture-clock.ts`), not to the real calendar, so
+ * the sidebar's Today / Yesterday / Previous 7 days / Older groups are the same on every run *and* stay
+ * put as the real date moves past them — which is what used to drift the jobs-board baselines (M4.5a-2). */
 const T0 = day(0);
 
 const SECRET = /\b(sk-[A-Za-z0-9_-]{20,})\b/g;
@@ -562,8 +558,8 @@ export function stream(path: string, body: unknown, signal: AbortSignal): Respon
         title_source: "none",
         private: !!b.private,
         pinned: false,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
+        created_at: nowIso(),
+        updated_at: nowIso(),
         messages: [],
       };
       s.threads.push(thread);
@@ -581,7 +577,7 @@ export function stream(path: string, body: unknown, signal: AbortSignal): Respon
       route: null,
       secret: secret ? { kinds: ["api_key"] } : null,
       attachments: files,
-      created_at: new Date().toISOString(),
+      created_at: nowIso(),
     });
     if (secret) Object.assign(thread, { private: true, private_source: "secret" });
     text = stored; // the raw secret is never kept (title, history)
@@ -609,11 +605,11 @@ export function stream(path: string, body: unknown, signal: AbortSignal): Respon
   const privNow = priv || secret || sc.route.private;
   if (privNow && !thread.private) Object.assign(thread, { private: true, private_source: sc.route.matched_by === "auto_private" ? "auto" : "user" });
   const requestId = s.nextReq++;
-  const reply: ChatMessage = { id: s.nextMsg++, role: "assistant", content: "", status: "streaming", private: privNow, feedback: null, route: null, created_at: new Date().toISOString() };
+  const reply: ChatMessage = { id: s.nextMsg++, role: "assistant", content: "", status: "streaming", private: privNow, feedback: null, route: null, created_at: nowIso() };
   thread.messages.push(reply);
   const firstTurn = thread.title_source === "none";
   if (firstTurn) Object.assign(thread, { title: text.replace(/^\/\w+\s*/, "").split(/\s+/).slice(0, 6).join(" "), title_source: "words" });
-  thread.updated_at = new Date().toISOString();
+  thread.updated_at = nowIso();
   const t = thread;
 
   const body2 = new ReadableStream({

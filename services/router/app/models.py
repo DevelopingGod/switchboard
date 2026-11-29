@@ -287,6 +287,9 @@ class Project(Base):
     accounts: Mapped[dict[str, str] | None] = mapped_column(JSONB)  # M6.5: {cli: account} for this project
     # M4.5a (ADRs 0018/0019): per-project pack settings and graphify's measuring state (app/packs/service.py)
     packs: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # M4.5a-2 (ADR 0020): everything for this project stays on this machine. A real column, not a key in
+    # `packs`: it gates every job path and must be impossible to mistype. Off by default.
+    private: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
 
 
 class Job(Base):

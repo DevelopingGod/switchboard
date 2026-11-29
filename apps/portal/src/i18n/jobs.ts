@@ -125,6 +125,10 @@ export const jobsStrings = {
     failed: "Failed: {error}",
     stopped: "Stopped: {error}",
     kind: { read_only: "read-only", edit: "editing", full: "full-auto" },
+    // M4.5a-2 (ADRs 0020/0021): the local agent's own key, and the Private switch ending a job.
+    local_key: "Gave the agent a key for your local model only, just for this run.",
+    local_key_revoked: "Took that key back.",
+    became_private: "This project became private, so the job stopped here.",
     other: "{kind}",
   },
   log: {
@@ -286,6 +290,20 @@ export const jobsStrings = {
     retentionHelp: "Per project. Older copies are removed (their branches stay); rejected, failed and stopped jobs never keep one. Default {n}.",
     unknownDisk: "Disk use unknown (the CLI detector isn’t answering).",
     invalidKeep: "Enter a whole number from 0 to 100.",
+    // M4.5a-2 (ADR 0020): the Private switch.
+    private: "Private project",
+    privateHelp:
+      "Everything for this project stays on this machine: only local agents, never a cloud agent or a paid model. Off by default.",
+    privateOn: "{name} is private now",
+    privateOff: "{name} is not private any more",
+    privateAffects: "{n} job(s) are running on a cloud agent",
+    privateAffectsHelp:
+      "Turning Private on ends them: a running job is stopped (its branch stays), the rest come back to you to review. Turning it off later does not restart them.",
+    privateConfirm: "Turn Private on",
+    privateStopped: "{n} stopped",
+    privateHandedBack: "{n} waiting for you",
+    privateNoLocalAgent:
+      "No local agent is set up yet, so a private project cannot run any job. Hire one on the Agents page, or set up a local model in Settings → Local models.",
   },
 } as const;
 

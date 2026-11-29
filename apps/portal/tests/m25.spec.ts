@@ -3,6 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { test, expect, type Page } from "@playwright/test";
 import { urls } from "../playwright.config";
 import { ready } from "./helpers";
+import { METRICS_NOW } from "../src/lib/server/fixture-clock";
 
 /**
  * M2.5: attachments in chat (paperclip, drag-and-drop, paste; chips, estimate, refusals, private images, files on
@@ -174,7 +175,7 @@ test.describe("attachments", () => {
 
 test.describe("activity", () => {
   async function open(page: Page) {
-    await page.clock.setFixedTime(new Date("2026-11-21T17:00:00Z"));
+    await page.clock.setFixedTime(new Date(METRICS_NOW.getTime() + 5 * 3600_000));  // one fixture clock
     await page.goto("/metrics/activity");
     await ready(page);
   }

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { test, expect, type Page } from "@playwright/test";
 import { urls } from "../playwright.config";
 import { ready, settled } from "./helpers";
+import { METRICS_NOW } from "../src/lib/server/fixture-clock";
 
 /**
  * M6: /metrics (Simple and Pro), table fallbacks and CSV export, the demo toggle, privacy of the per-request
@@ -13,7 +14,7 @@ test.use({ timezoneId: "Asia/Kolkata" });
 
 async function open(page: Page, path: string, mode: "simple" | "pro" = "simple") {
   // Fixture data is dated 21 Nov 2026 (noon UTC); "today 18:00" wording needs the same "now".
-  await page.clock.setFixedTime(new Date("2026-11-21T12:00:00Z"));
+  await page.clock.setFixedTime(METRICS_NOW);  // the one fixture clock
   await page.goto(path);
   await ready(page);
   if (mode === "pro") await page.getByRole("complementary", { name: "Sidebar" }).getByRole("radio", { name: "Pro" }).click();

@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app import (
     accounts,
     credits,
+    db,
     fleet,
     hostprobe_client,
     local_profile,
@@ -29,6 +30,7 @@ from app import (
     secrets,
     subscriptions,
     sync,
+    tool_probe,
     user_settings,
 )
 from app.config import get_settings
@@ -463,7 +465,31 @@ async def put_local_profile(
         await sync.sync_once(session, admin, "local-model profile changed")
     except Exception as e:
         sync.request("profile changed", None, str(e))
+    # M4.5a-2 (ADR 0021): the agent model changed with the profile, so ask it again whether it really
+    # makes tool calls — in the background, since it loads a model and the page should not wait.
+    _probe_agent_model_later()
     return await _profile_view(session)
+
+
+_probes: set[Any] = set()
+
+
+def _probe_agent_model_later() -> None:
+    """Re-take the tool-call probe for the profile's agent model, off the request's path."""
+    prof = local_profile.active()
+    if not prof.agent:
+        return
+
+    async def go() -> None:
+        async with db.sessionmaker()() as s2:
+            await tool_probe.ensure(s2, "local-agent", prof.agent, force=True)
+
+    try:
+        task = asyncio.get_running_loop().create_task(go())
+    except RuntimeError:
+        return
+    _probes.add(task)
+    task.add_done_callback(_probes.discard)
 
 
 @router.post("/system/local-profile/detect", dependencies=[Depends(require_admin)])

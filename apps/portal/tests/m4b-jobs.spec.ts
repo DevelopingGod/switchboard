@@ -277,7 +277,8 @@ test.describe("changes state", () => {
     const dlg = page.getByRole("dialog", { name: "Hire an agent" });
     await dlg.getByRole("textbox", { name: "Name" }).fill("Bug hunter");
     await dlg.getByRole("textbox", { name: "Role" }).fill("You look for bugs.");
-    await dlg.getByLabel("Model").selectOption("claude-opus-5-5");
+    // exact: an agent's own label may contain the word "model" (M4.5a-2's "OpenCode (local model)")
+    await dlg.getByLabel("Model", { exact: true }).selectOption("claude-opus-5-5");
     await dlg.getByRole("button", { name: "Hire", exact: true }).click();
     const card = page.getByRole("article", { name: "Bug hunter" });
     await expect(card).toContainText("You look for bugs.");

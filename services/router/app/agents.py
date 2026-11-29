@@ -95,6 +95,12 @@ class AgentDef:
     # and whether it is the paid-overflow agent (runs only for a job you confirmed as paid).
     account: str | None = None
     paid: bool = False
+    # M4.5a-2 (ADR 0020): this agent only ever talks to a local model, so a private project may use it.
+    # The loader refuses `local: true` unless the agent's model really is a local-only alias.
+    local: bool = False
+    # M4.5a-2 (ADR 0021): what the UI must say about this agent before you rely on it (a small local
+    # model is a weak agent). Shown on the hire card and in the New-job preview.
+    weak: str | None = None
     edited: bool = False  # a built-in agent with saved changes ("Reset to default" removes them)
 
     @property
@@ -110,12 +116,31 @@ class AgentDef:
         """Why this agent can't run a job at this level, or None."""
         if not self.runnable:
             return self.note or f"{self.label} isn't set up to run jobs yet"
+        cap = self.autonomy_cap()
+        if cap is not None and level.number > cap:
+            return (
+                f"{self.label} is capped at autonomy {cap} on your local-model profile: a model this size "
+                "drove the tools but edited the wrong file and reported success, so you see a plan and a "
+                "diff before anything is committed (Settings → Local models)."
+            )
         missing = [k for k in level.runs if k not in self.profiles]
         if missing:
             if "full" in missing and self.full_unavailable:
                 return self.full_unavailable
             return f"{self.label} has no {', '.join(missing)} profile"
         return None
+
+    def autonomy_cap(self) -> int | None:
+        """M4.5a-2: the highest autonomy a local agent may run at here (config/local-models.yaml
+        `agent_max_autonomy`), or None for an agent the profile does not limit."""
+        if not self.local:
+            return None
+        from app import local_profile
+
+        try:
+            return local_profile.active().agent_max_autonomy
+        except (OSError, ValueError):
+            return 1  # the careful end when the profile can't be read
 
 
 @dataclass(frozen=True)
@@ -351,14 +376,85 @@ def parse(data: dict[str, Any]) -> AgentRegistry:
             note=a.get("note"),
             models=tuple(str(m) for m in (a.get("models") or ([a["model"]] if a.get("model") else []))),
             paid=bool(a.get("paid")),
+            local=bool(a.get("local")),
+            weak=(str(a["weak"]).strip() if a.get("weak") else None),
         )
         if agents[aid].paid and (runner != "process" or a.get("permissions") != "opencode"):
             raise AgentsConfigError(
                 f"agents.yaml {aid}: a paid agent runs OpenCode through LiteLLM (process)"
             )
+        if agents[aid].local:
+            if agents[aid].paid:
+                raise AgentsConfigError(f"agents.yaml {aid}: an agent is either local or paid, not both")
+            if runner != "process" or a.get("permissions") != "opencode":
+                raise AgentsConfigError(
+                    f"agents.yaml {aid}: a local agent runs OpenCode through LiteLLM (process)"
+                )
+            why = _not_local_only(a.get("model"))
+            if why:
+                raise AgentsConfigError(f"agents.yaml {aid}: {why}")
     if not agents:
         raise AgentsConfigError("agents.yaml: no agents")
     return AgentRegistry(defaults, levels, agents, clis=clis)
+
+
+def _not_local_only(model: object) -> str | None:
+    """Why `model` is not a local-only LiteLLM alias, or None (ADR 0020).
+
+    A `local: true` agent is the one thing a private project is allowed to run, so the claim is checked
+    against the real config rather than trusted: the alias must exist, **every** deployment behind it must
+    come from a provider whose privacy is `local`, and LiteLLM must not be told to fall back from it to
+    another alias. A typo (`locla-code`) or a later edit that points the alias at a cloud provider fails
+    here, at load, instead of sending a private project's code off the machine."""
+    from app.registry import load_registry
+
+    if not isinstance(model, str) or not model:
+        return "a local agent needs `model` set to a local LiteLLM alias (such as local-code)"
+    if "/" in model:
+        return (
+            f"`model: {model}` names a deployment directly; a local agent uses a local alias "
+            "(such as local-code), so the local-model profile stays in charge"
+        )
+    try:
+        reg = load_registry()
+    except (OSError, ValueError) as e:  # a broken providers.yaml is reported by its own loader
+        return f"providers.yaml could not be read to check `model: {model}` ({e})"
+    deployments = reg.alias(model)
+    if not deployments:
+        return f"`model: {model}` is not an alias in providers.yaml"
+    cloud = sorted(
+        {d.provider for d in deployments if (p := reg.get(d.provider)) is None or p.privacy != "local"}
+    )
+    if cloud:
+        return (
+            f"`model: {model}` is served by {', '.join(cloud)}, which is not local. A local agent may "
+            "only use an alias whose every deployment has privacy: local"
+        )
+    leaves = _alias_fallbacks(model)
+    if leaves:
+        return (
+            f"config/litellm.yaml makes `{model}` fall back to {', '.join(leaves)}, so a run could leave "
+            "the machine. A local alias must have no fallbacks"
+        )
+    return None
+
+
+def _alias_fallbacks(alias: str) -> list[str]:
+    """The aliases config/litellm.yaml would fall back to from `alias` (normally none for local ones)."""
+    import yaml
+
+    path = get_settings().config_dir / "litellm.yaml"
+    try:
+        raw = yaml.safe_load(path.read_text()) or {}
+    except (OSError, ValueError):
+        return []
+    out: list[str] = []
+    for entry in (raw.get("router_settings") or {}).get("fallbacks") or []:
+        if isinstance(entry, dict):
+            for name, targets in entry.items():
+                if str(name) == alias:
+                    out += [str(t) for t in (targets or [])]
+    return out
 
 
 USAGE_SOURCES = {"stream_event", "session_file"}
@@ -451,11 +547,17 @@ def _apply(a: AgentDef, row: dict[str, Any]) -> AgentDef:
         return float(v) if v is not None else None
 
     projects = row.get("allowed_project_ids")
+    # A local agent's model can only ever be a local-only alias (ADR 0020). `fleet.hire`/`edit` already
+    # refuse anything outside the template's `models`; this keeps the promise even for a row that reached
+    # the table another way (a hand-edited database, or an agents.yaml that changed under it).
+    model = row.get("model") or a.model
+    if a.local and model != a.model and _not_local_only(model):
+        model = a.model
     return replace(
         a,
         label=row.get("label") or a.label,
         role=row.get("role") or None,
-        model=row.get("model") or a.model,
+        model=model,
         default_autonomy=row.get("default_autonomy"),
         monthly_list_usd=num(row.get("monthly_list_usd")),
         allowed_projects=tuple(int(p) for p in projects) if projects is not None else None,
@@ -527,6 +629,8 @@ def build_run(
         raise KeyError(f"{agent.label} has no {kind} profile")
     if agent.paid and not overflow:
         raise KeyError(f"{agent.label} runs only as paid overflow")
+    if agent.local and not overflow:
+        raise KeyError(f"{agent.label} runs only with its own per-run key (ADR 0021)")
     profile = agent.profiles[kind]
     d = reg.defaults
     if agent.role:  # a hired agent's role (ADR 0009) comes before the task, for every runner
@@ -552,11 +656,11 @@ def build_run(
             bash.update({f"{c}*": "allow" for c in commands})
             perm = {"edit": "allow", "bash": bash, "webfetch": "deny", "websearch": "deny"}
         content: dict[str, Any] = {"permission": perm}
-        if agent.paid and overflow:
+        if (agent.paid or agent.local) and overflow:
             content["provider"] = {
                 OVERFLOW_PROVIDER: {
                     "npm": "@ai-sdk/openai-compatible",
-                    "name": "Switchboard LiteLLM (paid overflow)",
+                    "name": "Switchboard LiteLLM" + (" (local model)" if agent.local else " (paid overflow)"),
                     "options": {
                         "baseURL": d.litellm_base_url,
                         "apiKey": "{file:" + overflow["key_file"] + "}",
@@ -564,11 +668,41 @@ def build_run(
                     "models": {overflow["model"]: {"name": overflow["model"]}},
                 }
             }
+        if agent.local:
+            # M4.5a-2 (ADR 0021): nothing of OpenCode's own reaches out. Every name here was read out of
+            # the installed 1.19.6 binary, not guessed: `share` takes "manual" | "auto" | "disabled",
+            # `autoupdate` takes false | "notify", and the env flags are its own. With these set and a
+            # fresh HOME, a run fetched nothing at all — measured inside a sandbox where LiteLLM was the
+            # only reachable address (docs/m45a2.md).
+            content["share"] = "disabled"
+            content["autoupdate"] = False
+            env.update(
+                OPENCODE_DISABLE_AUTOUPDATE="1",  # no version check
+                OPENCODE_DISABLE_MODELS_FETCH="1",  # no models.dev download: the provider above is it
+                OPENCODE_DISABLE_LSP_DOWNLOAD="1",  # no language-server downloads
+                OPENCODE_DISABLE_DEFAULT_PLUGINS="1",  # no plugin install from npm
+                OPENCODE_DISABLE_EXTERNAL_SKILLS="1",  # never reads skills from the owner's home
+                OPENCODE_DISABLE_CLAUDE_CODE_SKILLS="1",
+            )
+            # The tool's own state (config, cache, session database) goes in the job's git-ignored
+            # `.switchboard/home`, like the pack wrappers' (ADR 0018), never in the owner's home.
+            home = f"{worktree}/.switchboard/home"
+            env.update(
+                HOME=home,
+                XDG_CONFIG_HOME=f"{home}/.config",
+                XDG_DATA_HOME=f"{home}/.local/share",
+                XDG_CACHE_HOME=f"{home}/.cache",
+                XDG_STATE_HOME=f"{home}/.local/state",
+            )
         env["OPENCODE_CONFIG_CONTENT"] = json.dumps(content)
     cli = reg.subscription(agent)
     if account_home and cli is not None:
         env[cli.home_env] = account_home
-    model = f"{OVERFLOW_PROVIDER}/{overflow['model']}" if agent.paid and overflow else agent.model
+    model = (
+        f"{OVERFLOW_PROVIDER}/{overflow['model']}"
+        if (agent.paid or agent.local) and overflow
+        else agent.model
+    )
 
     def render(arg: str) -> list[str]:
         if arg == "{allowed}":

@@ -31,6 +31,9 @@ log = logging.getLogger("app.sync")
 
 BACKOFF_START_S = 2.0
 BACKOFF_MAX_S = 60.0
+RECENT_KEPT = 10  # how many recent sync passes `SyncState.recent` keeps
+CAME_BACK = "LiteLLM came back (restart)"
+RETRY = "retry"
 
 
 def _now() -> datetime:
@@ -50,6 +53,28 @@ class SyncState:
     litellm_up: bool | None = None
     # provider id -> plain error, for providers whose registration failed (cleared by the next sync).
     provider_errors: dict[str, str] = field(default_factory=dict)
+    # M4.5a-2: the last few passes, newest last. `last_reason` only ever holds the latest one, so a
+    # drift check a moment later used to hide *why* a sync ran — which made "did it resync after the
+    # restart?" a race for anything reading it, tests included. Status shows this as the sync's history.
+    recent: list[dict[str, Any]] = field(default_factory=list)
+
+    def note(self, reason: str, ok: bool, error: str | None = None) -> None:
+        self.recent.append({"at": _now().isoformat(), "reason": reason, "ok": ok, "error": error})
+        del self.recent[:-RECENT_KEPT]
+
+    def did(self, reason: str) -> bool:
+        """Has a sync run for this reason (and succeeded) since the state was last reset?"""
+        return any(r["reason"] == reason and r["ok"] for r in self.recent)
+
+    def saw(self, up: bool) -> bool:
+        """Record what the last liveness probe found; True when LiteLLM has just come back.
+
+        The one owner of that edge. Liveness is probed in two places — the idle check and the retry
+        loop — and whichever gets there first used to swallow the transition, so a LiteLLM that went
+        down *during* a sync and came back was repaired under the reason "retry" and the restart was
+        never reported (M4.5a-2)."""
+        was, self.litellm_up = self.litellm_up, up
+        return up and was is False
 
     def snapshot(self) -> dict[str, Any]:
         iso = lambda d: d.isoformat() if d else None  # noqa: E731
@@ -64,6 +89,7 @@ class SyncState:
             "last_changes": self.last_changes,
             "litellm_up": self.litellm_up,
             "provider_errors": dict(self.provider_errors),
+            "recent": list(self.recent),
         }
 
 
@@ -99,7 +125,9 @@ async def sync_once(session: AsyncSession, admin: LiteLLMAdmin, reason: str) -> 
     except Exception as e:
         state.status = "retrying"
         state.last_error = secrets.redact(str(e))[:200]
+        state.note(reason, ok=False, error=state.last_error)
         raise
+    state.note(reason, ok=True)
     state.status, state.last_error, state.next_retry_at = "ok", None, None
     state.last_ok_at = _now()
     state.attempts = 0
@@ -113,12 +141,10 @@ async def sync_once(session: AsyncSession, admin: LiteLLMAdmin, reason: str) -> 
 async def check_once(session: AsyncSession | None, admin: LiteLLMAdmin) -> str | None:
     """Cheap check. Returns why a sync is needed, or None when LiteLLM matches what we expect.
     Without a session only liveness is checked."""
-    up = await admin.alive()
-    was_up, state.litellm_up = state.litellm_up, up
-    if not up:
+    if state.saw(await admin.alive()):
+        return CAME_BACK
+    if not state.litellm_up:
         return None  # nothing to do until it is back; the restart is caught on the way up
-    if was_up is False:
-        return "LiteLLM came back (restart)"
     if session is None:
         return None
     d = await drift(session, admin)
@@ -152,6 +178,12 @@ async def run_forever(
                 if reason is None and loop.time() - last_full >= full_every_s:
                     reason = "periodic"
             if reason is not None:
+                # A retry carries the old reason, so probe liveness first: when LiteLLM went down during
+                # a sync and has come back, the pass that repairs it should say so rather than "retry"
+                # (the comeback is also what Status shows). Either this probe or the one in the failure
+                # path below sees the edge, whichever gets there first (M4.5a-2).
+                if reason == RETRY and state.saw(await admin.alive()):
+                    reason = CAME_BACK
                 async with sessionmaker() as session:
                     await sync_once(session, admin, reason)
                 last_full, reason, delay = loop.time(), None, BACKOFF_START_S
@@ -163,7 +195,11 @@ async def run_forever(
             log.warning("sync failed (%s); retrying in %.0fs", secrets.redact(str(e))[:200], delay)
             state.status = "retrying"
             state.last_error = secrets.redact(str(e))[:200]
-            reason = reason or "retry"
+            # A failing sync keeps `reason` set, so the loop above stops calling `check_once` — the only
+            # other place liveness is recorded. Without this probe the Status view (and doctor) went on
+            # saying "LiteLLM up" for as long as the retries lasted, which is exactly when it is most
+            # likely down, and the restart that follows was repaired under the reason "retry" (M4.5a-2).
+            reason = CAME_BACK if state.saw(await admin.alive()) else (reason or RETRY)
             wait, delay = delay, min(delay * 2, BACKOFF_MAX_S)
             state.next_retry_at = _now() + timedelta(seconds=wait)
         if not _wake.is_set():  # a request() during the sync above must not be lost

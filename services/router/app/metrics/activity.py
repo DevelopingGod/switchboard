@@ -24,7 +24,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import secrets
-from app.metrics.queries import PRIVATE_LABEL, safe_title
+from app.metrics.queries import PRIVATE_JOB_LABEL, PRIVATE_LABEL, safe_title
 from app.metrics.ranges import Range
 
 KINDS = ("chat", "media", "job", "aux", "test")
@@ -114,7 +114,8 @@ def _where(f: Filters, params: dict[str, Any]) -> str:
     if f.q:
         # Titles only, and never a private chat's (trigram indexes on threads.title and jobs.title).
         out.append(
-            "((t.title ILIKE :q AND NOT COALESCE(t.private, false) AND NOT r.private) OR j.title ILIKE :q)"
+            "((t.title ILIKE :q AND NOT COALESCE(t.private, false) AND NOT r.private)"
+            " OR (j.title ILIKE :q AND NOT r.private))"
         )
         params["q"] = "%" + f.q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     return "".join(f" AND {w}" for w in out)
@@ -139,6 +140,8 @@ def decode_cursor(cursor: str | None) -> tuple[datetime, int] | None:
 def label(row: Any) -> str:
     private = bool(row.private or row.thread_private)
     if row.kind == "job":
+        if private:  # a private project's jobs keep their names to themselves (ADR 0020)
+            return PRIVATE_JOB_LABEL
         return secrets.redact(" ".join((row.job_title or "").split()))[:120] or "Job"
     if row.kind == "test":
         return f"Model test: {row.model or 'model'}"

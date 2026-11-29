@@ -15,6 +15,8 @@ import type {
   JobRun,
   JobsPage,
   JobView,
+  PrivateImpact,
+  PrivateResult,
   ProjectRow,
   ProjectWorktrees,
   OverflowSettings,
@@ -241,6 +243,27 @@ export async function setProjectAccounts(id: number, accounts: Record<string, st
   const r = await routerSend<ProjectRow>("PUT", `/projects/${id}/accounts`, { accounts: clean });
   revalidatePath("/settings/projects");
   return res(r);
+}
+
+/**
+ * M4.5a-2 (ADR 0020): turn a project's Private switch on or off. Without `confirm` the router answers 409
+ * with the live cloud jobs the switch would end, which the dialog shows before anything is stopped.
+ */
+export async function setProjectPrivate(
+  id: number,
+  isPrivate: boolean,
+  confirm = false,
+): Promise<ActionResult<PrivateResult>> {
+  if (!Number.isInteger(id) || id < 1) return { ok: false, error: "Invalid project." };
+  const r = await routerSend<PrivateResult>("PUT", `/projects/${id}/private`, { private: isPrivate, confirm });
+  revalidatePath("/settings/projects");
+  revalidatePath("/jobs");
+  return res(r);
+}
+
+export async function loadPrivateImpact(id: number): Promise<ActionResult<PrivateImpact>> {
+  if (!Number.isInteger(id) || id < 1) return { ok: false, error: "Invalid project." };
+  return res(await routerGetAdmin<PrivateImpact>(`/projects/${id}/private-impact`));
 }
 
 export async function loadWorktrees(id: number): Promise<ActionResult<ProjectWorktrees>> {

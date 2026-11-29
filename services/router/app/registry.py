@@ -87,6 +87,13 @@ class AliasDeployment:
     order: int | None = None
     timeout: int | None = None
     num_retries: int | None = None  # overrides router_settings.num_retries for this deployment
+    # M4.5a-2: Ollama's context window for this deployment. Ollama defaults it to 2048 and a longer
+    # prompt is refused outright (0.40.17: HTTP 400 "exceeds the available context size"; older
+    # versions cut it instead), so every local alias declares one (config/local-models.yaml, per
+    # profile, applied by app/local_profile.py). Verified 2026-11-27 against LiteLLM v1.108.8: a
+    # deployment's `num_ctx` arrives as `options.num_ctx` in Ollama's /api/chat body — but only on the
+    # `ollama_chat` path (the plain OpenAI-compatible /v1 endpoint ignores options).
+    num_ctx: int | None = None
     # Dynamic alias (M3a): `pick: best-free` = the recommender chooses a model of `provider` with
     # these tags per request (never registered in LiteLLM; dispatched through `<provider>/*`).
     pick: str | None = None
@@ -131,6 +138,19 @@ class Registry:
         if prefer and any(p.id == prefer for p in matches):
             return self.providers[prefer]
         return matches[0] if len(matches) == 1 else None
+
+
+MIN_NUM_CTX, MAX_NUM_CTX = 512, 1_048_576
+
+
+def _num_ctx(alias: str, value: Any) -> int | None:
+    """Validate an alias's `num_ctx`. A silly value would silently truncate (too small) or make Ollama
+    refuse to load the model (too large), so it is checked at load like every other config value."""
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or not MIN_NUM_CTX <= value <= MAX_NUM_CTX:
+        raise ValueError(f"alias {alias}: num_ctx must be a whole number from {MIN_NUM_CTX} to {MAX_NUM_CTX}")
+    return value
 
 
 def _config_dir(config_dir: Path | None) -> Path:
@@ -188,6 +208,7 @@ def load_registry(config_dir: Path | None = None) -> Registry:
                     order=d.get("order"),
                     timeout=d.get("timeout"),
                     num_retries=d.get("num_retries"),
+                    num_ctx=_num_ctx(alias, d.get("num_ctx")),
                     pick=pick,
                     tags=tuple(d.get("tags") or ("chat",)),
                 )

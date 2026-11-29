@@ -253,6 +253,11 @@ aliases:
     - { provider: ollama, model: "qwen3:4b" }
   local-code:
     - { provider: ollama, model: "qwen3:4b" }
+  # local-agent (M4.5a-2): the model `opencode-local` drives. Separate from local-code because an agent
+  # must emit real tool calls and a code-completion model may not (docs/m45a2.md). Removed when the
+  # active profile has no `agent` model.
+  local-agent:
+    - { provider: ollama, model: "qwen3:4b" }
   local-think:
     - { provider: ollama, model: "qwen3:4b" }
   # local-vision (M2.5): the profile's `vision` model, used only for images in a private chat. Removed when the

@@ -12,6 +12,7 @@ import type {
   LocalProfileView,
 } from "../router-types";
 import type { Result } from "./router";
+import { nowIso } from "./fixture-clock";
 
 /**
  * A tiny in-memory stand-in for the Router API (PORTAL_DATA=fixture). It exists so axe, visual
@@ -386,7 +387,7 @@ export function handle<T>(method: string, path: string, body: unknown): Result<T
     const { completed, ...rest } = b as Record<string, unknown> & { completed?: boolean };
     const cur: OnboardingState = s.onboarding ?? { step: "welcome", name: "", goals: [], preset: null, skipped: false, completed_at: null };
     const next = { ...cur, ...rest } as OnboardingState;
-    if (completed === true) Object.assign(next, { completed_at: new Date().toISOString(), skipped: false });
+    if (completed === true) Object.assign(next, { completed_at: nowIso(), skipped: false });
     s.onboarding = next;
     return ok({ state: next });
   }
@@ -463,7 +464,7 @@ export function handle<T>(method: string, path: string, body: unknown): Result<T
         providers: [{ provider: "groq", name: "Groq", model: "openai/gpt-oss-120b", fraction: 0.31, window: "day", kind: "requests", used: 310, limit: 1000, resets_at: null, source: "counter", estimate: false }],
         top: null,
       },
-      version: "0.10.0", // PROJECT_VERSION: scripts/check-docs.mjs keeps this equal to the root VERSION file
+      version: "0.11.0", // PROJECT_VERSION: scripts/check-docs.mjs keeps this equal to the root VERSION file
     });
   m = p.match(/^\/connections\/([\w-]+)\/credits$/);
   if (m && method === "PUT") {

@@ -169,6 +169,34 @@ agents:
       edit: [run, --format, json, -m, "{model}", --dir, "{worktree}", "{prompt}"]
     full_unavailable: Level 3 is off until the per-job container sandbox lands (ADR 0010, M7).
 
+  # M4.5a-2 (ADR 0021): OpenCode on the local model through LiteLLM — the one agent a private project can
+  # use. Never in an automatic chain: you hire it or pick it. Its model is the `local-agent` alias, which
+  # follows config/local-models.yaml, so the loader can prove it never leaves the machine.
+  #
+  # **A small local model is a weak agent, and the UI says so.** Measured on an RTX 3050 4 GB
+  # (docs/m45a2.md): qwen2.5-coder 3b and 7b emit no tool calls at all — they write the call out as text —
+  # while qwen3:4b-instruct does drive the tools, but on a two-file task it edited the wrong file in one
+  # run of two and reported success. So the profile caps its autonomy (`agent_max_autonomy`, 1 on `small`:
+  # you approve a plan, then a diff), and its model is probed for real tool calls before it is offered.
+  opencode-local:
+    label: OpenCode (local model)
+    cli: opencode
+    runner: process
+    command: opencode
+    local: true
+    model: local-agent
+    models: [local-agent]
+    capabilities: [code]
+    cost: none                  # a local model costs nothing but your GPU
+    permissions: opencode
+    weak: >-
+      Small local models are weak agents. This one runs entirely on your machine, which is the point, but
+      expect it to need more tries than a cloud agent — and read the diff before you approve it.
+    profiles:
+      read_only: [run, --format, json, -m, "{model}", --dir, "{worktree}", "{prompt}"]
+      edit: [run, --format, json, -m, "{model}", --dir, "{worktree}", "{prompt}"]
+    full_unavailable: Level 3 is off until the per-job container sandbox lands (ADR 0010, M7).
+
   # Shown in the registry but not run yet: their flags aren't verified on a Linux install (docs/m4a.md).
   gemini-cli:
     label: Gemini CLI

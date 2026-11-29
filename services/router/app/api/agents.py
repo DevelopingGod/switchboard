@@ -20,7 +20,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, fleet, jobs, subscriptions
+from app import accounts, fleet, jobs, local_profile, subscriptions, tool_probe
 from app import agents as agents_mod
 from app.agents import AgentDef, AgentRegistry
 from app.db import get_session
@@ -138,6 +138,10 @@ def _agent_json(
         "monthly_budget_list_usd": monthly,
         "account": a.account,
         "paid": a.paid,
+        # M4.5a-2 (ADR 0020/0021): only a local agent may work in a private project, and the UI has to
+        # say plainly that a small local model is a weak agent.
+        "local": a.local,
+        "weak": a.weak,
         "subscription": None,  # filled by the caller: the usage window of the agent's account (M6.5)
     }
 
@@ -171,6 +175,9 @@ async def list_agents(session: AsyncSession = Depends(get_session)) -> dict[str,
                 "models": list(t.models),
                 "model": t.model,
                 "levels": {str(n): t.level_unavailable(lv) for n, lv in sorted(reg.levels.items())},
+                # M4.5a-2 (ADR 0021): a local agent, and what the hire card must say about it.
+                "local": t.local,
+                "weak": t.weak,
             }
             for t in base.agents.values()
             if not t.paid
@@ -224,6 +231,10 @@ async def hire(body: HireIn, session: AsyncSession = Depends(get_session)) -> di
     pc = Paperclip()
     try:
         a = await fleet.hire(session, pc, **body.model_dump())
+        # M4.5a-2 (ADR 0021): a local agent is only useful if its model really makes tool calls, so ask
+        # it once at hire. A model that can't is shown as unavailable with that reason, never hidden.
+        if a.local and a.model:
+            await tool_probe.ensure(session, a.model, local_profile.active().agent or a.model)
     except fleet.FleetError as e:
         raise _err(e) from e
     finally:

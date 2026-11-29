@@ -76,6 +76,12 @@ export function Dial({
   const dragging = React.useRef(false);
 
   const blocked = (v: number) => !!stops && disabledStops?.[v] !== undefined;
+  // M4.5a-2: the range a screen reader is told must be the range you can actually choose. With the top
+  // stops disabled (a local agent capped at autonomy 1) the dial used to announce a maximum it refuses.
+  let reachableLo = lo;
+  let reachableHi = hi;
+  while (reachableHi > lo && blocked(reachableHi)) reachableHi -= 1;
+  while (reachableLo < reachableHi && blocked(reachableLo)) reachableLo += 1;
   const commit = (v: number) => {
     const snapped = Math.round((v - lo) / stepSize) * stepSize + lo;
     let next = Math.min(hi, Math.max(lo, snapped));
@@ -153,8 +159,8 @@ export function Dial({
         role={interactive ? "slider" : "meter"}
         tabIndex={interactive ? 0 : undefined}
         aria-label={label}
-        aria-valuemin={lo}
-        aria-valuemax={hi}
+        aria-valuemin={reachableLo}
+        aria-valuemax={reachableHi}
         aria-valuenow={clamped}
         aria-valuetext={isErr ? `${label}: ${t("state.error")}` : text}
         aria-disabled={state === "disabled" || undefined}

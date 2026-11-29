@@ -13,14 +13,16 @@ import type {
   SubscriptionItem,
   TopRequestsPage,
 } from "../metrics-types";
+import { METRICS_NOW, iso } from "./fixture-clock";
 
 /**
- * PORTAL_DATA=fixture: deterministic Metrics data (M6) for tests and screenshots. Dates are fixed
- * (21 Nov 2026) so visual baselines never drift with the calendar. `?empty=1` on the summary path (set by
- * the page for `?fixture=empty`) returns a range with no activity.
+ * PORTAL_DATA=fixture: deterministic Metrics data (M6) for tests and screenshots. Every date comes from
+ * the one fixture clock (`fixture-clock.ts`), so visual baselines never drift with the calendar and
+ * `PORTAL_FIXTURE_NOW` moves the whole sample set at once. `?empty=1` on the summary path (set by the page
+ * for `?fixture=empty`) returns a range with no activity.
  */
 
-const DAY = "2026-11-21";
+const DAY = iso(METRICS_NOW);
 let subs: SubscriptionItem[] = [{ name: "Claude Pro", monthly_usd: 20, start: "2026-11-01", end: null }];
 
 function rnd(seed: number) {

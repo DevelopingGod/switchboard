@@ -242,6 +242,12 @@ export default function NewJobDialog({
                     ))}
                 </ul>
               )}
+              {/* M4.5a-2 (ADR 0021): a local agent would take this job — what that means, before it runs. */}
+              {preview.weak && (
+                <p role="note" className="rounded-control border border-warn/40 p-3 text-sm">
+                  {preview.weak}
+                </p>
+              )}
               {preview.waits_until && !preview.paid && (
                 <p className="rounded-control border border-warn/40 p-3 text-sm" suppressHydrationWarning>
                   {tSubs("job.previewWaits", { at: resetTime(preview.waits_until) })}

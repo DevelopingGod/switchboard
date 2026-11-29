@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("app.local_profile")
 
 KEY = "local_profile"
-LOCAL_ALIASES = ("local", "private", "local-code", "local-think", "local-vision")
+LOCAL_ALIASES = ("local", "private", "local-code", "local-think", "local-vision", "local-agent")
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,19 @@ class Profile:
     # M2.5: a local model that can read images (private images never leave the machine). Not in `models`:
     # setup and doctor don't pull it on their own; it is pulled from Settings → Local models when wanted.
     vision: str | None = None
+    # M4.5a-2: the context window every `local*` deployment of this profile is given, and the aliases that
+    # need a different one (an agent's own prompt is ~9.5k tokens before it reads a single file, so
+    # `local-code` gets more). Ollama's own default is 2048 and anything longer is refused outright
+    # (0.40.17: HTTP 400 "exceeds the available context size"), so each profile states a value its GPU holds.
+    num_ctx: int | None = None
+    num_ctx_aliases: dict[str, int] = field(default_factory=dict, compare=False)
+    # M4.5a-2: the `local-agent` alias (the model `opencode-local` drives) and the highest autonomy it may
+    # run at on this profile. `agent` is not `coder`: an agent has to emit real tool calls.
+    agent: str | None = None
+    agent_max_autonomy: int = 1
+
+    def ctx_for(self, alias: str) -> int | None:
+        return self.num_ctx_aliases.get(alias, self.num_ctx)
 
     @property
     def tasks_on_gpu(self) -> bool:
@@ -85,6 +98,10 @@ class Profile:
             "tasks_cpu": not self.tasks_on_gpu,
             "models": self.models,
             "vision": self.vision,
+            "agent": self.agent,
+            "agent_max_autonomy": self.agent_max_autonomy,
+            "num_ctx": self.num_ctx,
+            "num_ctx_aliases": dict(self.num_ctx_aliases),
         }
 
 
@@ -92,12 +109,34 @@ def _path(config_dir: Path | None = None) -> Path:
     return (config_dir or get_settings().config_dir) / "local-models.yaml"
 
 
+def _num_ctx(profile: str, value: Any) -> int:
+    from app.registry import MAX_NUM_CTX, MIN_NUM_CTX
+
+    if not isinstance(value, int) or isinstance(value, bool) or not MIN_NUM_CTX <= value <= MAX_NUM_CTX:
+        raise ValueError(
+            f"local-models.yaml profile {profile}: num_ctx must be a whole number from "
+            f"{MIN_NUM_CTX} to {MAX_NUM_CTX}"
+        )
+    return value
+
+
 def load_profiles(config_dir: Path | None = None) -> tuple[dict[str, Profile], str]:
     data = yaml.safe_load(_path(config_dir).read_text()) or {}
     out: dict[str, Profile] = {}
     for name, p in (data.get("profiles") or {}).items():
+        bad = set(p.get("num_ctx_aliases") or {}) - set(LOCAL_ALIASES)
+        if bad:
+            raise ValueError(
+                f"local-models.yaml profile {name}: num_ctx_aliases can only name "
+                f"{', '.join(LOCAL_ALIASES)} (got {', '.join(sorted(bad))})"
+            )
         if not p.get("general"):
             raise ValueError(f"local-models.yaml profile {name}: `general` is required")
+        if p.get("num_ctx") is None:
+            raise ValueError(
+                f"local-models.yaml profile {name}: `num_ctx` is required (Ollama's own default is 2048 "
+                "and it cuts longer prompts off without saying so)"
+            )
         out[str(name)] = Profile(
             name=str(name),
             label=str(p.get("label") or name),
@@ -113,6 +152,13 @@ def load_profiles(config_dir: Path | None = None) -> tuple[dict[str, Profile], s
             tasks_options=dict(p.get("tasks_options") or {}),
             tasks_keep_alive=p.get("tasks_keep_alive", "10m"),
             vision=p.get("vision"),
+            num_ctx=_num_ctx(str(name), p.get("num_ctx")),
+            agent=p.get("agent"),
+            agent_max_autonomy=int(p.get("agent_max_autonomy", 1)),
+            num_ctx_aliases={
+                str(k): _num_ctx(f"{name}.num_ctx_aliases.{k}", v)
+                for k, v in (p.get("num_ctx_aliases") or {}).items()
+            },
         )
     fallback = str(data.get("fallback") or "small")
     if fallback not in out:
@@ -143,8 +189,9 @@ def recommend(vram_gb: float | None) -> str:
 
 
 def apply(aliases: list[AliasDeployment]) -> list[AliasDeployment]:
-    """Point local / private / local-code / local-think / local-vision at the active profile's models. A
-    profile without a vision model drops `local-vision` (a private image then gets a clear message)."""
+    """Point every `local*` alias at the active profile's models and give each the profile's context
+    window (M4.5a-2). A profile without a vision model drops `local-vision` (a private image then gets a
+    clear message); one without an agent model drops `local-agent` (and `opencode-local` says so)."""
     try:
         prof = active()
     except (OSError, ValueError):  # no local-models.yaml (old config dir): keep providers.yaml
@@ -155,9 +202,12 @@ def apply(aliases: list[AliasDeployment]) -> list[AliasDeployment]:
         "local-code": prof.coder or prof.general,
         "local-think": prof.thinker or prof.general,
         "local-vision": prof.vision,
+        "local-agent": prof.agent,
     }
     return [
-        replace(a, model=want[a.alias]) if a.alias in want and a.provider == "ollama" else a
+        replace(a, model=want[a.alias], num_ctx=prof.ctx_for(a.alias) or a.num_ctx)
+        if a.alias in want and a.provider == "ollama"
+        else a
         for a in aliases
         if not (a.alias in want and a.provider == "ollama" and want[a.alias] is None)
     ]

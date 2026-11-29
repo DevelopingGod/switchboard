@@ -5,6 +5,7 @@ private)."""
 import pytest
 
 from app import local_profile, ollama
+from app.config import get_settings
 from app.registry import load_registry
 from tests.conftest import ADMIN
 from tests.test_chat import first, stack, turn  # noqa: F401  (fixtures)
@@ -154,3 +155,90 @@ async def test_enforce_max_loaded_ignores_cpu_pinned_models(ollama_fake):
     assert await ollama.enforce_max_loaded([arch], 1) == []  # only qwen3 holds the GPU
     ollama_fake.cpu = {arch}
     assert await ollama.enforce_max_loaded([arch], 1) == ["llama3.2:3b"]
+
+
+# --- num_ctx (M4.5a-2) ----------------------------------------------------------------------------
+def test_every_profile_declares_a_context_window():
+    """Ollama's default is 2048 and it cuts longer prompts off in silence, so a profile without
+    `num_ctx` is a config error, not a default."""
+    profiles, _ = local_profile.load_profiles()
+    assert profiles and all(p.num_ctx and p.num_ctx >= 8192 for p in profiles.values())
+
+
+def test_a_profile_without_num_ctx_is_refused(tmp_path):
+    import yaml
+
+    raw = yaml.safe_load((get_settings().config_dir / "local-models.yaml").read_text())
+    del raw["profiles"]["small"]["num_ctx"]
+    (tmp_path / "local-models.yaml").write_text(yaml.safe_dump(raw))
+    with pytest.raises(ValueError, match="num_ctx` is required"):
+        local_profile.load_profiles(tmp_path)
+
+    raw["profiles"]["small"]["num_ctx"] = 128  # smaller than any real prompt
+    (tmp_path / "local-models.yaml").write_text(yaml.safe_dump(raw))
+    with pytest.raises(ValueError, match="num_ctx must be a whole number"):
+        local_profile.load_profiles(tmp_path)
+
+
+def test_every_local_deployment_carries_the_profiles_context_window():
+    """Every `local*` alias and the `ollama/*` wildcard, so no local call falls back to 2048."""
+    from app.reconcile import deployment_spec, wildcard_spec
+
+    for name in ("small", "medium", "large", "none"):
+        local_profile.set_active(name)
+        prof = local_profile.active()
+        reg = load_registry()
+        locals_ = [a for a in reg.static_aliases() if a.provider == "ollama"]
+        assert {a.alias for a in locals_} >= {"local", "private", "local-code", "local-think"}
+        for a in locals_:
+            want = prof.ctx_for(a.alias)
+            assert a.num_ctx == want, f"{name}/{a.alias}"
+            assert deployment_spec(a, reg)[0]["num_ctx"] == want
+        _, _, params, _ = wildcard_spec(reg.providers["ollama"], num_ctx=prof.num_ctx)
+        assert params["num_ctx"] == prof.num_ctx
+    local_profile.set_active("small")
+
+
+def test_the_agent_alias_gets_its_own_window_on_a_small_gpu():
+    """A coding agent's own prompt is around 9,500 tokens before it reads a file, so `local-agent` is
+    given more room than the chat aliases (measured per model, docs/m45a2.md)."""
+    local_profile.set_active("small")
+    prof = local_profile.active()
+    assert prof.ctx_for("local-agent") == 32768
+    assert prof.ctx_for("local") == prof.ctx_for("private") == prof.ctx_for("local-code") == 8192
+    assert load_registry().alias("local-agent")[0].num_ctx == 32768
+
+
+def test_the_agent_model_is_not_the_coder_model():
+    """They do different jobs: the qwen2.5-coder builds write a tool call out as plain text instead of
+    calling it (measured, docs/m45a2.md), so an agent needs its own model."""
+    profiles, _ = local_profile.load_profiles()
+    small = profiles["small"]
+    assert small.agent == "qwen3:4b-instruct-2507-q4_K_M" and small.coder is None
+    assert small.agent_max_autonomy == 1  # a 4 GB-class agent never commits without you seeing a diff
+    assert profiles["none"].agent is None  # no local agent on CPU only
+    # a profile without an agent model serves no `local-agent` alias at all
+    local_profile.set_active("none")
+    assert not load_registry().alias("local-agent")
+    local_profile.set_active("small")
+
+
+def test_num_ctx_aliases_may_only_name_local_aliases(tmp_path):
+    import yaml
+
+    raw = yaml.safe_load((get_settings().config_dir / "local-models.yaml").read_text())
+    raw["profiles"]["small"]["num_ctx_aliases"] = {"fast": 8192}
+    (tmp_path / "local-models.yaml").write_text(yaml.safe_dump(raw))
+    with pytest.raises(ValueError, match="num_ctx_aliases can only name"):
+        local_profile.load_profiles(tmp_path)
+
+
+def test_a_cloud_deployment_never_gets_a_context_window():
+    """num_ctx is an Ollama option; sending it to a cloud provider would be a bad request."""
+    from app.reconcile import deployment_spec, wildcard_spec
+
+    reg = load_registry()
+    cloud = next(a for a in reg.static_aliases() if a.provider != "ollama")
+    assert "num_ctx" not in deployment_spec(cloud, reg)[0]
+    groq = reg.providers["groq"]
+    assert "num_ctx" not in wildcard_spec(groq, num_ctx=8192)[2]

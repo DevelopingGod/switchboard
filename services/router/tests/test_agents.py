@@ -31,7 +31,11 @@ def test_registry_loads_with_the_verified_agents():
     assert reg.levels[1].approve_plan and reg.levels[1].runs == ("read_only", "edit")
     assert reg.levels[3].needs_sandbox and reg.levels[3].needs_budget
     runnable = sorted(a.id for a in reg.agents.values() if a.runnable)
-    assert runnable == ["claude-code", "codex", "opencode", "opencode-paid"]
+    assert runnable == ["claude-code", "codex", "opencode", "opencode-local", "opencode-paid"]
+    # M4.5a-2 (ADR 0021): exactly one local agent, never paid, with the weak-agent note the UI shows.
+    assert [a.id for a in reg.agents.values() if a.local] == ["opencode-local"]
+    local = reg.agent("opencode-local")
+    assert local.model == "local-agent" and not local.paid and local.weak
     # M6.5: the paid-overflow agent is runnable but never a subscription agent or a hire template.
     assert reg.agents["opencode-paid"].paid and reg.subscription(reg.agents["opencode-paid"]) is None
     assert [a.id for a in reg.agents.values() if a.paid] == ["opencode-paid"]
@@ -203,3 +207,48 @@ def test_turn_counter_keeps_only_the_unfinished_line():
     assert c.turns == 1 and c.list_price_usd == pytest.approx(0.25)
     c.finish()
     assert c.turns == 2 and c.list_price_usd == pytest.approx(0.5)
+
+
+# --- the local agent's run config (M4.5a-2, ADR 0021) ---------------------------------------------
+def test_the_local_agent_talks_only_to_litellm_and_keeps_its_state_in_the_worktree():
+    """Every flag here was read out of the installed OpenCode 1.19.6, not guessed (docs/m45a2.md)."""
+    reg = load_agents()
+    spec = build_run(
+        reg,
+        reg.agent("opencode-local"),
+        "edit",
+        worktree=WT,
+        task="Add multiply",
+        budget_left_usd=None,
+        overflow={"key_file": "/home/you/.switchboard/overflow/opencode-local.key", "model": "local-agent"},
+    )
+    cfg = spec.adapter_config
+    env = cfg["env"]
+    # the tool's own state goes in the job's copy, never the owner's home
+    assert env["HOME"] == f"{WT}/.switchboard/home"
+    assert env["XDG_CONFIG_HOME"] == f"{WT}/.switchboard/home/.config"
+    assert env["XDG_DATA_HOME"].startswith(WT) and env["XDG_CACHE_HOME"].startswith(WT)
+    # nothing of OpenCode's own reaches out
+    for flag in (
+        "OPENCODE_DISABLE_AUTOUPDATE",
+        "OPENCODE_DISABLE_MODELS_FETCH",
+        "OPENCODE_DISABLE_LSP_DOWNLOAD",
+        "OPENCODE_DISABLE_DEFAULT_PLUGINS",
+        "OPENCODE_DISABLE_EXTERNAL_SKILLS",
+    ):
+        assert env[flag] == "1", flag
+    content = json.loads(env["OPENCODE_CONFIG_CONTENT"])
+    assert content["share"] == "disabled" and content["autoupdate"] is False
+    assert content["permission"]["webfetch"] == "deny" and content["permission"]["websearch"] == "deny"
+    # one provider, one model, and the key only ever as a file reference
+    provider = content["provider"]["switchboard"]
+    assert list(provider["models"]) == ["local-agent"]
+    assert provider["options"]["apiKey"] == "{file:/home/you/.switchboard/overflow/opencode-local.key}"
+    assert "sk-" not in env["OPENCODE_CONFIG_CONTENT"]
+    assert "switchboard/local-agent" in cfg["args"]
+
+
+def test_the_local_agent_refuses_to_run_without_its_per_run_key():
+    reg = load_agents()
+    with pytest.raises(KeyError, match="per-run key"):
+        build_run(reg, reg.agent("opencode-local"), "edit", worktree=WT, task="x", budget_left_usd=None)

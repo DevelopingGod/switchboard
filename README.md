@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/DevelopingGod/switchboard?style=flat-square&color=8b8fe8" alt="License: MIT"></a>
-  <a href="VERSION"><img src="https://img.shields.io/badge/version-0.10.0-8b8fe8?style=flat-square" alt="Version 0.4.0"></a>
+  <a href="VERSION"><img src="https://img.shields.io/badge/version-0.11.0-8b8fe8?style=flat-square" alt="Version 0.11.0"></a>
   <a href="https://github.com/DevelopingGod/switchboard/stargazers"><img src="https://img.shields.io/github/stars/DevelopingGod/switchboard?style=flat-square&color=8b8fe8" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/runs_on-Windows_%2B_WSL2-8b8fe8?style=flat-square" alt="Runs on Windows with WSL2 today; macOS and Linux planned">
 </p>
@@ -188,7 +188,16 @@ program is installed once from a pinned, hashed lock (you read the exact package
 its files go only into the job's copy of your repo, never into `~/.claude` or `~/.codex`, and are never committed
 unless you tick them. [graphify](https://graphify.com) builds a local code graph for agent jobs on large projects and
 turns itself off where Metrics shows it doesn't save tokens. A different agent per phase, command chips and proposal
-cards are coming in M4.5b; private projects in M4.5a-2.
+cards are coming in M4.5b; graphify's AI pass in M4.5a-3.
+
+**Private projects** (Settings → Projects) go one step further: mark a repository private and everything for it stays
+on this machine. The router refuses every cloud agent and paid overflow before each run, not only when the job is
+created, so a project you make private while a job is running stops it and hands the work back to you. The agent for
+those jobs is **`opencode-local`**: OpenCode driven by a model on your own GPU, through a per-run key that reaches
+that one local model and nothing else, with its config and session data inside the job's copy rather than your home
+folder. Small local models are weak agents and Switchboard says so: the model is checked for real tool calls before
+the agent is offered, and on a small GPU its autonomy is capped so you approve a plan and a diff before anything is
+committed.
 
 <p align="center">
   <picture>
@@ -334,6 +343,13 @@ Everything below ships today. Screenshots use fixture data (no real keys, chats 
       </picture>
       <br><sub><b>Workflow packs.</b> OpenSpec's propose → apply → archive as one job, and graphify's code graph. Pinned and hashed, set up only in the job's copy, never committed unless you tick it.</sub>
     </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/shot-projects-dusk.webp">
+        <img src="docs/media/shot-projects-day.webp" alt="Settings, Projects: the mathutils project with its job copies and disk use, then a Private project switch, off, explained as everything for this project stays on this machine: only local agents, never a cloud agent or a paid model.">
+      </picture>
+      <br><sub><b>Private projects.</b> One switch and nothing about that repository leaves your machine. The router refuses cloud agents and paid models before every run, not just in the UI, and tells you which local agent to use instead.</sub>
+    </td>
   </tr>
 </table>
 
@@ -419,7 +435,8 @@ through a gateway (see [Privacy](#privacy-and-security)); that is a decision abo
 | ✅ | **M6.5** Subscription windows | See each subscription's usage window, jobs that wait for a reset and continue, separate accounts for separate purposes, opt-in paid overflow |
 | ✅ | **M2.5** Attachments and Activity log | Attach files and images in chat (button, drag-and-drop, paste); private attachments stay on your machine; attachments in jobs; a searchable list of every request |
 | ✅ | **M4.5a** Workflow packs foundation | Install spec and review workflows on demand, from the UI: pinned and hashed, set up only inside a job's copy of the project, never committed without your say. OpenSpec runs propose → apply → archive in one job; graphify builds a local code graph for agent jobs on large projects and turns itself off where it doesn't save tokens |
-| 🔜 | **M4.5a-2** Private projects | Mark a project private: every step, including the agent, stays on your machine; graphify's optional AI pass |
+| ✅ | **M4.5a-2** Private projects and a local agent | Mark a project private and every step stays on your machine: cloud agents and paid models are refused by the router, not just hidden. `opencode-local` runs jobs on your own GPU, with its model checked for real tool calls and its autonomy capped to what a small model can be trusted with |
+| 🔜 | **M4.5a-3** graphify's AI pass | graphify's semantic pass routed through Switchboard, with its cost under the job; local-only on a private project, in a sandbox that can reach nothing but the gateway |
 | 🔜 | **M4.5b** Workflow packs: routing and UI | A different agent or model per workflow phase, command chips in the composer, proposal cards, project presets, more packs |
 | 🔜 | **M5.5** Content Studio | Drafts, voice profiles, media pairing, export |
 | 🔜 | **M5** Studio | Image and video generation with cost confirmation: local Stable Diffusion for small GPUs, Grok Imagine as a paid opt-in, honest labels |

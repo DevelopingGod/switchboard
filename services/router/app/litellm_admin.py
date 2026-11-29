@@ -145,20 +145,20 @@ class LiteLLMAdmin:
     # /key/list?key_alias=&return_full_object=true gives each key's hashed `token` and `spend`;
     # /key/delete {keys:[token]} answers 404 "No keys found" when it is already gone) ---
     async def generate_key(
-        self, *, alias: str, models: list[str], max_budget: float, minutes: int, tags: list[str]
+        self, *, alias: str, models: list[str], max_budget: float | None, minutes: int, tags: list[str]
     ) -> str:
-        """A new budget-capped, model-limited, short-lived key. Returns the key itself (never logged)."""
-        data = await self._req(
-            "POST",
-            "/key/generate",
-            json={
-                "key_alias": alias,
-                "models": models,
-                "max_budget": round(max_budget, 6),
-                "duration": f"{max(1, minutes)}m",
-                "metadata": {"tags": tags, "managed_by": MANAGED_BY},
-            },
-        )
+        """A new model-limited, short-lived key, budget-capped when `max_budget` is set. Returns the key
+        itself (never logged). M4.5a-2: the local agent's key has no budget — a local model spends no
+        money — and the model limit is the point."""
+        body: dict[str, Any] = {
+            "key_alias": alias,
+            "models": models,
+            "duration": f"{max(1, minutes)}m",
+            "metadata": {"tags": tags, "managed_by": MANAGED_BY},
+        }
+        if max_budget is not None:
+            body["max_budget"] = round(max_budget, 6)
+        data = await self._req("POST", "/key/generate", json=body)
         key = (data or {}).get("key")
         if not isinstance(key, str) or not key.startswith("sk-"):
             raise LiteLLMError("LiteLLM /key/generate returned no key")
