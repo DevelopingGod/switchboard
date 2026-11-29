@@ -8,6 +8,13 @@
 #               one message (null = `general`). Slower: on a small GPU it also swaps with `general`
 #   tasks       titles and long-thread summaries (null = a free cloud model, never for private threads)
 #   coder       the `local-code` alias (null = `general`)
+#   agent       the `local-agent` alias: the model `opencode-local` drives (M4.5a-2). A *different* job
+#               from `coder`: an agent must emit real tool calls, and the qwen2.5-coder builds do not
+#               (measured, docs/m45a2.md) — they write the call out as text instead. The qwen3 instruct
+#               family does. null = no local agent on this profile.
+#   agent_max_autonomy  the highest autonomy `opencode-local` may run at on this profile (M4.5a-2).
+#               A 4 GB-class model drove the tools but edited the wrong file and reported success, so
+#               `small` is capped at 1 ("Plan, then ask"): you see a plan and a diff before anything.
 #   num_ctx     the context window every `local*` deployment of this profile gets (required, M4.5a-2)
 # `max_loaded` is how many models may hold GPU memory at once (a model pinned to the CPU with
 # `num_gpu: 0` doesn't count). The router unloads GPU models beyond it, never the classifier.
@@ -37,7 +44,7 @@
 #                       4096 → 66%, 2.6 s   8192 → 55%, 3.0 s   16384 → 44% (5.1 GB), 3.4 s
 #   qwen2.5-coder:3b    8192 → 100%, 1.3 s  16384 → 81%, 1.5 s  32768 → 64% (3.4 GB), 2.0 s
 #
-# `num_ctx_aliases` gives one alias its own window. `local-code` gets a large one because a coding agent's
+# `num_ctx_aliases` gives one alias its own window. `local-agent` gets a large one because a coding agent's
 # own system prompt is around 9,500 tokens before it has read a single file.
 
 arch_router: &arch hf.co/katanemo/Arch-Router-1.5B.gguf:Q4_K_M
@@ -51,6 +58,8 @@ profiles:
     thinker: null                # "Think harder" uses the general model (no thinking model on CPU)
     tasks: null
     coder: null
+    agent: null                  # no local agent on CPU only: a tool-calling loop would take minutes a turn
+    agent_max_autonomy: 1
     vision: null                 # M2.5: no local image reading on CPU only (a private image gets a clear message)
     cpu: true
     max_loaded: 1
@@ -70,6 +79,11 @@ profiles:
     # so every title fell back to the first words.
     tasks: llama3.2:3b
     coder: null
+    # M4.5a-2: `opencode-local` drives this. Measured on this card (docs/m45a2.md): it does emit real tool
+    # calls, unlike qwen2.5-coder 3b and 7b, but on a tiny task it edited the wrong file in one run of two
+    # and reported success — hence the cap at autonomy 1, where you approve a plan and then a diff.
+    agent: qwen3:4b-instruct-2507-q4_K_M
+    agent_max_autonomy: 1
     # M2.5: images in private chats. Measured on a 4 GB RTX 3050 (docs/m25.md): 2.3 GB, 82% on the GPU, 5/5 on
     # the image checks, ~2 s per image once loaded; swaps with the chat model, so the first reply is slower.
     # Pulled only when you ask (Settings → Local models), never by setup.
@@ -80,7 +94,7 @@ profiles:
     max_loaded: 1            # the chat model alone holds the GPU
     num_ctx: 8192            # 55% of the chat model stays in GPU memory; 16384 drops it to 44%
     num_ctx_aliases:
-      local-code: 32768      # qwen2.5-coder:3b holds this at 64% in GPU memory; an agent needs the room
+      local-agent: 32768     # an agent's own prompt is ~9.5k tokens; qwen3:4b holds 32k at 44% in GPU memory
   medium:
     label: 8–12 GB GPU
     min_vram_gb: 8
@@ -89,6 +103,8 @@ profiles:
     thinker: qwen3:8b
     tasks: llama3.2:3b
     coder: null
+    agent: qwen3:4b-instruct-2507-q4_K_M   # not measured on 8 GB; a larger instruct model fits here
+    agent_max_autonomy: 2
     vision: gemma3:4b            # 5/5 on the image checks; not measured on 8 GB (on 4 GB only 46% fits the GPU)
     max_loaded: 2
     num_ctx: 32768               # not measured on 8 GB; lower it if the model spills to RAM
@@ -100,6 +116,8 @@ profiles:
     thinker: qwen3:14b
     tasks: llama3.2:3b
     coder: qwen2.5-coder:14b
+    agent: qwen3:14b             # not measured on 16 GB; it must emit real tool calls (probed on hire)
+    agent_max_autonomy: 2
     vision: gemma3:4b            # not measured on 16 GB; a larger vision model can be set here
     max_loaded: 2
     num_ctx: 65536               # not measured on 16 GB

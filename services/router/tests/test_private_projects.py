@@ -145,7 +145,14 @@ async def test_a_cloud_fallback_later_in_the_chain_is_refused_too(client, fakes,
     assert r.status_code == 409 and "choose a local agent" in r.json()["detail"]
 
 
-async def test_with_no_local_agent_the_reason_says_where_to_go(client, fakes):
+async def test_with_no_local_agent_the_reason_says_where_to_go(client, fakes, monkeypatch):
+    """A fleet with no local agent at all (an older agents.yaml, or the owner removed it)."""
+    raw = yaml.safe_load((agents_mod.get_settings().config_dir / "agents.yaml").read_text())
+    raw["agents"] = {k: v for k, v in raw["agents"].items() if not v.get("local")}
+    base = parse(raw)
+    monkeypatch.setattr(agents_mod, "load_base", lambda config_dir=None: base)
+    agents_mod._merged = None
+
     pid = await add_project(client)
     await set_private(client, pid)
     r = await client.post(
@@ -155,6 +162,59 @@ async def test_with_no_local_agent_the_reason_says_where_to_go(client, fakes):
     )
     assert r.status_code == 200 and jobs.NO_LOCAL_AGENT in r.json()["problem"]
     assert "Settings → Local models" in jobs.NO_LOCAL_AGENT
+
+
+async def test_the_shipped_local_agent_is_the_one_a_private_project_may_use(client, fakes, session):
+    """config/agents.yaml ships `opencode-local`; it is local, never paid, and not in any chain."""
+    reg = load_agents()
+    local = [a for a in reg.agents.values() if a.local]
+    assert [a.id for a in local] == ["opencode-local"]
+    a = local[0]
+    assert a.model == "local-agent" and a.models == ("local-agent",) and not a.paid
+    assert a.weak and "weak agents" in a.weak  # the UI has to say so
+    project = Project(id=1, name="p", path=REPO, slug="p", private=True)
+    assert jobs.private_block(reg, a, project) is None
+    why = jobs.private_block(reg, reg.agents["claude-code"], project)
+    assert why == "Private project — choose a local agent"
+
+
+async def test_the_local_agent_is_capped_at_the_profiles_autonomy(client, fakes):
+    """M4.5a-2: on a 4 GB profile it may plan and edit under review, never run unattended."""
+    from app import local_profile
+
+    reg = load_agents()
+    a = reg.agents["opencode-local"]
+    local_profile.set_active("small")
+    assert a.autonomy_cap() == 1
+    assert a.level_unavailable(reg.levels[1]) is None
+    why = a.level_unavailable(reg.levels[2])
+    assert why and "capped at autonomy 1" in why and "Settings → Local models" in why
+    local_profile.set_active("medium")
+    assert a.autonomy_cap() == 2 and a.level_unavailable(reg.levels[2]) is None
+    local_profile.set_active("small")
+
+
+async def test_a_model_that_fakes_tool_calls_makes_the_agent_unavailable(client, fakes, session):
+    """The probe's finding is shown as the reason, not hidden (app/tool_probe.py)."""
+    from app import tool_probe
+
+    reg = load_agents()
+    project = Project(id=1, name="p", path=REPO, slug="p", private=True)
+    await tool_probe.save(
+        session,
+        {"model": "local-agent", "ok": False, "detail": "answered with text instead: ```json…", "at": "x"},
+    )
+    clis, bwrap = await jobs.host_facts()
+    why = await jobs.agent_check(
+        session, reg, reg.agents["opencode-local"], reg.levels[1], project, clis, bwrap
+    )
+    assert why and "doesn't make real tool calls" in why and "qwen3 instruct family" in why
+    # a passing probe gets out of the way
+    await tool_probe.save(session, {"model": "local-agent", "ok": True, "detail": "read_file", "at": "x"})
+    why = await jobs.agent_check(
+        session, reg, reg.agents["opencode-local"], reg.levels[1], project, clis, bwrap
+    )
+    assert why is None or "not installed" in str(why)  # only the CLI check may stand in the way
 
 
 async def test_paid_overflow_is_refused_in_a_private_project(client, fakes, session):

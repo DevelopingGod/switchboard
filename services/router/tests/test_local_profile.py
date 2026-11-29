@@ -199,14 +199,28 @@ def test_every_local_deployment_carries_the_profiles_context_window():
     local_profile.set_active("small")
 
 
-def test_the_code_alias_gets_its_own_window_on_a_small_gpu():
-    """A coding agent's own prompt is around 9,500 tokens before it reads a file, so `local-code` is
+def test_the_agent_alias_gets_its_own_window_on_a_small_gpu():
+    """A coding agent's own prompt is around 9,500 tokens before it reads a file, so `local-agent` is
     given more room than the chat aliases (measured per model, docs/m45a2.md)."""
     local_profile.set_active("small")
     prof = local_profile.active()
-    assert prof.ctx_for("local-code") == 32768
-    assert prof.ctx_for("local") == prof.ctx_for("private") == prof.num_ctx == 8192
-    assert load_registry().alias("local-code")[0].num_ctx == 32768
+    assert prof.ctx_for("local-agent") == 32768
+    assert prof.ctx_for("local") == prof.ctx_for("private") == prof.ctx_for("local-code") == 8192
+    assert load_registry().alias("local-agent")[0].num_ctx == 32768
+
+
+def test_the_agent_model_is_not_the_coder_model():
+    """They do different jobs: the qwen2.5-coder builds write a tool call out as plain text instead of
+    calling it (measured, docs/m45a2.md), so an agent needs its own model."""
+    profiles, _ = local_profile.load_profiles()
+    small = profiles["small"]
+    assert small.agent == "qwen3:4b-instruct-2507-q4_K_M" and small.coder is None
+    assert small.agent_max_autonomy == 1  # a 4 GB-class agent never commits without you seeing a diff
+    assert profiles["none"].agent is None  # no local agent on CPU only
+    # a profile without an agent model serves no `local-agent` alias at all
+    local_profile.set_active("none")
+    assert not load_registry().alias("local-agent")
+    local_profile.set_active("small")
 
 
 def test_num_ctx_aliases_may_only_name_local_aliases(tmp_path):

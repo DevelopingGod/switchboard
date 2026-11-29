@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("app.local_profile")
 
 KEY = "local_profile"
-LOCAL_ALIASES = ("local", "private", "local-code", "local-think", "local-vision")
+LOCAL_ALIASES = ("local", "private", "local-code", "local-think", "local-vision", "local-agent")
 
 
 @dataclass(frozen=True)
@@ -59,6 +59,10 @@ class Profile:
     # (0.40.17: HTTP 400 "exceeds the available context size"), so each profile states a value its GPU holds.
     num_ctx: int | None = None
     num_ctx_aliases: dict[str, int] = field(default_factory=dict, compare=False)
+    # M4.5a-2: the `local-agent` alias (the model `opencode-local` drives) and the highest autonomy it may
+    # run at on this profile. `agent` is not `coder`: an agent has to emit real tool calls.
+    agent: str | None = None
+    agent_max_autonomy: int = 1
 
     def ctx_for(self, alias: str) -> int | None:
         return self.num_ctx_aliases.get(alias, self.num_ctx)
@@ -94,6 +98,8 @@ class Profile:
             "tasks_cpu": not self.tasks_on_gpu,
             "models": self.models,
             "vision": self.vision,
+            "agent": self.agent,
+            "agent_max_autonomy": self.agent_max_autonomy,
             "num_ctx": self.num_ctx,
             "num_ctx_aliases": dict(self.num_ctx_aliases),
         }
@@ -147,6 +153,8 @@ def load_profiles(config_dir: Path | None = None) -> tuple[dict[str, Profile], s
             tasks_keep_alive=p.get("tasks_keep_alive", "10m"),
             vision=p.get("vision"),
             num_ctx=_num_ctx(str(name), p.get("num_ctx")),
+            agent=p.get("agent"),
+            agent_max_autonomy=int(p.get("agent_max_autonomy", 1)),
             num_ctx_aliases={
                 str(k): _num_ctx(f"{name}.num_ctx_aliases.{k}", v)
                 for k, v in (p.get("num_ctx_aliases") or {}).items()
@@ -181,9 +189,9 @@ def recommend(vram_gb: float | None) -> str:
 
 
 def apply(aliases: list[AliasDeployment]) -> list[AliasDeployment]:
-    """Point local / private / local-code / local-think / local-vision at the active profile's models and
-    give each the profile's context window (M4.5a-2). A profile without a vision model drops
-    `local-vision` (a private image then gets a clear message)."""
+    """Point every `local*` alias at the active profile's models and give each the profile's context
+    window (M4.5a-2). A profile without a vision model drops `local-vision` (a private image then gets a
+    clear message); one without an agent model drops `local-agent` (and `opencode-local` says so)."""
     try:
         prof = active()
     except (OSError, ValueError):  # no local-models.yaml (old config dir): keep providers.yaml
@@ -194,6 +202,7 @@ def apply(aliases: list[AliasDeployment]) -> list[AliasDeployment]:
         "local-code": prof.coder or prof.general,
         "local-think": prof.thinker or prof.general,
         "local-vision": prof.vision,
+        "local-agent": prof.agent,
     }
     return [
         replace(a, model=want[a.alias], num_ctx=prof.ctx_for(a.alias) or a.num_ctx)

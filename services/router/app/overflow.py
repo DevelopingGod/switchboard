@@ -37,6 +37,16 @@ ALIAS_PREFIX = "sb-overflow-job-"
 TAG = "switchboard-overflow"
 MIN_BUDGET_USD = 0.05  # below this LiteLLM's per-call estimate can refuse the first call
 
+# M4.5a-2 (ADR 0021): the same per-run key mechanism for the local agent. It spends no money, so it has
+# no budget — what the key is for is the *model* limit: `opencode-local` can reach the one local alias and
+# nothing else, even if its config were edited. Same lifetime, same file, same sweep.
+LOCAL_ALIAS_PREFIX = "sb-local-job-"
+LOCAL_TAG = "switchboard-local"
+
+
+def prefix_for(paid: bool) -> str:
+    return ALIAS_PREFIX if paid else LOCAL_ALIAS_PREFIX
+
 
 class OverflowError(Exception):
     def __init__(self, status: int, message: str):
@@ -98,8 +108,40 @@ async def check(session: AsyncSession, budget_usd: float) -> None:
         )
 
 
-def alias(job: Job) -> str:
-    return f"{ALIAS_PREFIX}{job.id}-r{job.run_index}-a{job.attempt}"
+def alias(job: Job, paid: bool = True) -> str:
+    return f"{prefix_for(paid)}{job.id}-r{job.run_index}-a{job.attempt}"
+
+
+async def start_local_run_key(
+    session: AsyncSession, reg: AgentRegistry, job: Job, agent_id: str, model: str
+) -> str:
+    """This run's key for the local agent: one local alias, no budget, short-lived (ADR 0021).
+
+    Returns the key file's absolute path on the host. `model` must be a local alias — the caller has it
+    from the agent, whose config the loader already proved local-only (ADR 0020)."""
+    minutes = reg.defaults.job_timeout_s // 60 + reg.defaults.key_margin_minutes
+    admin = LiteLLMAdmin()
+    try:
+        await revoke(job, admin, paid=False)  # a run restarted after a crash leaves nothing behind
+        key = await admin.generate_key(
+            alias=alias(job, paid=False),
+            models=[model],
+            max_budget=None,
+            minutes=minutes,
+            tags=[LOCAL_TAG, f"sb-job-{job.id}"],
+        )
+        code, res = await hostprobe_client.call("POST", "/overflow-key", {"agent": agent_id, "key": key})
+        del key
+        if code != 200:
+            await revoke(job, admin, paid=False)
+            raise OverflowError(502, f"Couldn't hand the local key to the agent: {res.get('error')}")
+        path = res.get("abs_path")
+        if not isinstance(path, str) or not path.startswith("/"):
+            await revoke(job, admin, paid=False)
+            raise OverflowError(502, "hostprobe didn't say where the key file is")
+        return path
+    finally:
+        await admin.aclose()
 
 
 async def start_run_key(
@@ -140,12 +182,12 @@ async def start_run_key(
             await admin.aclose()
 
 
-async def revoke(job: Job, admin: LiteLLMAdmin | None = None) -> float:
+async def revoke(job: Job, admin: LiteLLMAdmin | None = None, paid: bool = True) -> float:
     """Delete every key of this job (any run) and return what they spent. Idempotent."""
     own = admin is None
     admin = admin or LiteLLMAdmin()
     try:
-        prefix = f"{ALIAS_PREFIX}{job.id}-"
+        prefix = f"{prefix_for(paid)}{job.id}-"
         keys = [k for k in await admin.keys() if str(k.get("alias") or "").startswith(prefix)]
         await admin.delete_keys([k["token"] for k in keys])
         return sum(k["spend"] for k in keys)
@@ -154,11 +196,11 @@ async def revoke(job: Job, admin: LiteLLMAdmin | None = None) -> float:
             await admin.aclose()
 
 
-async def end_run(job: Job, agent_id: str) -> float:
-    """After a paid run (any outcome): revoke its key, remove its file. Returns the run's spend."""
+async def end_run(job: Job, agent_id: str, paid: bool = True) -> float:
+    """After a run with a per-run key (any outcome): revoke it, remove its file. Returns its spend."""
     spent = 0.0
     try:
-        spent = await revoke(job)
+        spent = await revoke(job, paid=paid)
     except LiteLLMError as e:
         log.warning("job %s: overflow key not revoked yet (the sweep retries): %s", job.id, e)
     code, res = await hostprobe_client.call("POST", "/overflow-key/remove", {"agent": agent_id})
@@ -169,16 +211,20 @@ async def end_run(job: Job, agent_id: str) -> float:
     return spent
 
 
-async def sweep(session: AsyncSession, running_paid: set[tuple[int, str]]) -> int:
-    """Remove keys and key files that no running paid job owns (crash recovery). Returns how many went."""
+async def sweep(session: AsyncSession, running: set[tuple[int, str, bool]]) -> int:
+    """Remove keys and key files that no running job owns (crash recovery). Returns how many went.
+
+    `running` is (job id, agent id, paid): the local agent's keys live in the same place and are swept
+    the same way, so one crashed local job cannot leave a key behind either (ADR 0021)."""
     gone = 0
     admin = LiteLLMAdmin()
     try:
-        keep = {f"{ALIAS_PREFIX}{jid}-" for jid, _ in running_paid}
+        keep = {f"{prefix_for(paid)}{jid}-" for jid, _, paid in running}
+        prefixes = (ALIAS_PREFIX, LOCAL_ALIAS_PREFIX)
         stale = [
             k
             for k in await admin.keys()
-            if str(k.get("alias") or "").startswith(ALIAS_PREFIX)
+            if str(k.get("alias") or "").startswith(prefixes)
             and not any(str(k["alias"]).startswith(p) for p in keep)
         ]
         await admin.delete_keys([k["token"] for k in stale])
@@ -189,7 +235,7 @@ async def sweep(session: AsyncSession, running_paid: set[tuple[int, str]]) -> in
         await admin.aclose()
     code, res = await hostprobe_client.call("GET", "/overflow-keys")
     if code == 200:
-        busy = {a for _, a in running_paid}
+        busy = {a for _, a, _ in running}
         for agent in res.get("agents") or []:
             if agent not in busy:
                 c2, _ = await hostprobe_client.call("POST", "/overflow-key/remove", {"agent": agent})
