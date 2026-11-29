@@ -331,7 +331,7 @@ by the pack's setup, through wrappers that keep the tool's own state in the work
 Files the setup wrote are never committed; the pack's artifacts (`openspec/`) are; anything else it changed is shown
 as an unticked item in the diff review. graphify (PyPI `graphifyy`) is the first automatic pack (§8a below and ADR
 0019). Not yet: phase routing, composer chips, the artifacts view, presets, gstack and the community index (M4.5b);
-private projects and graphify's AI pass (M4.5a-2).
+private projects and `opencode-local` (M4.5a-2); graphify's AI pass (M4.5a-3).
 
 Installer service rules:
 1. Runs install commands in a **sandboxed job** inside WSL with live log streaming to the UI; never as root (M4.5a: never, no approval path; downloads only the lock's URLs, then installs offline).
@@ -551,7 +551,8 @@ Paperclip runs from its own install (not vendored). Ollama runs on Windows.
 | M4b | Jobs page and agent fleet: board, job detail (live log, plan, diff, decisions), Run as job, Agents (hire, pause, edit), Projects and Jobs settings, level-3 sandbox decision | A job started from a chat reply is planned, approved, reviewed and committed on its branch from the portal; axe, Lighthouse ≥ 90 (incl. `/chat`), JS ≤ 200 KB per route |
 | M4.5 | Workflow packs (§8a): library, project presets, composer chips, phase routing, artifacts view | OpenSpec propose (free model) → apply (Claude Code) → gstack review (Codex) runs on a sample repo with each phase logged |
 | M4.5a | Workflow packs foundation (§8a, ADRs 0018/0019): registry + locks, pack store and installer via hostprobe, per-project pack settings, setup in the job's worktree only (never committed silently), OpenSpec propose → apply → archive in one job, graphify auto-pack (AST pass) with a holdout, Data export warning | OpenSpec and graphify installed from the UI and used by one job each in the playground; nothing written to `~/.claude`/`~/.codex`/`~/.agents` or global npm/pip; no pack file committed |
-| M4.5a-2 | Private projects (everything local, including the agent), `opencode-local`, graphify's AI semantic pass routed through Switchboard | Defined when planned |
+| M4.5a-2 | Private projects (everything local, including the agent), `opencode-local`, a context window for every local alias, three carry-over fixes | A project marked private refuses every cloud agent and paid overflow, at create and before every run, with a plain reason; `opencode-local` runs a job on the local model with a per-run key limited to one local alias and its state inside the worktree; the UI says plainly that a small local model is a weak agent and the profile caps its autonomy; `jobs-board` baselines no longer drift with the calendar |
+| M4.5a-3 | graphify's AI semantic pass routed through Switchboard, and the kernel-enforced LiteLLM-only sandbox | A semantic pass on a non-private project records its cost under the job; on a private one it uses the local alias only; the tool can reach LiteLLM and nothing else, proven inside the sandbox |
 | M4.5b | Phase routing, composer chips, artifacts view, project presets, gstack, community index | The M4.5 row's check |
 | M5 | Studio (image + video) | Image via free route or xAI; video via xAI with cost confirm; costs logged |
 | M5.5 | Content Studio (§8d): templates, voice profiles, drafts library, media pairing, export | A LinkedIn post + matching image created, versioned, exported; cost shown under "content" in Metrics |

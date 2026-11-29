@@ -16,10 +16,9 @@ mkdirSync(out, { recursive: true });
 const SEED = "/chat?t=6f1c2a10-0000-4000-8000-000000000001";
 const themes = { day: "light", dusk: "dark" } as const;
 
-// Metrics fixtures are dated 21 Nov 2026 (noon UTC): relative times ("today 18:00") need that "now".
-const METRICS_NOW = new Date("2026-11-21T12:00:00Z");
-// Jobs fixtures (M6.5 reset times) are dated 20 Nov 2026 (UTC).
-const JOBS_NOW = new Date("2026-11-20T10:00:00Z");
+// The page clock comes from the same module the fixture server dates its data with, so a shot taken
+// months from now looks the same as one taken today (M4.5a-2, src/lib/server/fixture-clock.ts).
+import { FIXTURE_NOW as JOBS_NOW, METRICS_NOW } from "../src/lib/server/fixture-clock";
 
 const shots: Record<string, { path: string; clock?: Date; act?: (p: Page) => Promise<void> }> = {
   home: { path: "/" },
@@ -64,6 +63,18 @@ const shots: Record<string, { path: string; clock?: Date; act?: (p: Page) => Pro
     },
   },
   agents: { path: "/jobs/agents", clock: JOBS_NOW },
+  // M4.5a-2: Settings → Projects with the Private switch and the local agent's note.
+  projects: {
+    path: "/settings/projects",
+    clock: JOBS_NOW,
+    act: async (p) => {
+      const sw = p.getByRole("switch", { name: "Private project" }).first();
+      await sw.waitFor();
+      // The switch is the point of the shot, so put it in frame rather than at the fold.
+      await sw.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 320));
+      await p.waitForTimeout(250);
+    },
+  },
   // M6.5: a job waiting for a usage-limit reset, and Settings → Accounts (fixture data)
   "job-waiting": { path: "/jobs/31", clock: JOBS_NOW },
   accounts: {

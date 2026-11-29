@@ -24,7 +24,8 @@
 | M4b Jobs page + agent fleet | ✅ Merged | m4b / #13 | Opus 5.5 | Job board and detail (live log, plan, per-file diff, decisions), Run as job, fleet (ADR 0009), Projects and Jobs settings, badge and toasts, level-3 decision (ADR 0010, M7), `/chat` Lighthouse 95–99; see M4b outcome |
 | M4.5 Workflow packs | Split into M4.5a + M4.5a-2 + M4.5b | — | Opus 5.5, high | Foundation first (store, installer, per-job setup, OpenSpec, graphify), then private projects, then phase routing and the rest |
 | M4.5a Workflow packs foundation | ✅ Done (PR in review) | m45a | Opus 5.5 | Registry + locks, pack store (read-only, re-hashed before use), installer via hostprobe, per-project pack settings, worktree-only setup, OpenSpec propose → apply → archive as one job, graphify auto-pack with holdout, cached tokens, export warning; ADRs 0018/0019; see M4.5a outcome |
-| M4.5a-2 Private projects + local agent | ⏳ | — | — | Private project switch (everything local, including the agent), `opencode-local`, graphify's AI semantic pass routed through Switchboard (local only when private); split from M4.5a on 2026-11-23 |
+| M4.5a-2 Private projects + local agent | ✅ Done (PR in review) | m45a2 | Opus 5, high | Private project switch enforced in the router before every run, `opencode-local` (probed, capped, state in the worktree), a context window for every local alias, three carry-overs fixed at the cause; ADRs 0020/0021; see M4.5a-2 outcome |
+| M4.5a-3 graphify's AI pass + the enforced sandbox | ⏳ | — | — | graphify's semantic pass through Switchboard (local alias only when private, chunk cap from the alias's context), and the kernel-enforced LiteLLM-only sandbox; split from M4.5a-2 on 2026-11-27 |
 | M4.5b Workflow packs: routing and UI | ⏳ | — | — | Phase routing (`pack_routes`), composer chips, artifacts view, project presets, gstack, community index fetch |
 | M5 Studio | ⏳ | — | Sonnet 5.5, medium | |
 | M5.5 Content Studio | ⏳ | — | Sonnet 5.5, medium | |
@@ -920,3 +921,75 @@ semantic pass are **M4.5a-2**; phase routing, chips, artifacts view, presets, gs
   Playwright 503 passed and the 2 `jobs-board` failures above; console guard 16; JS ≤ 186.8 KB per product route;
   Lighthouse 3 runs on `/metrics` and `/jobs`: performance 99–100, a11y and best practices 100, CLS 0; `docs:check`,
   `test:bundle` green. Not checked live against real providers.
+
+
+## M4.5a-2 outcome
+
+Branch `m45a2`. Guide: [docs/m45a2.md](m45a2.md) (what you can do, the measurements, the spike's numbers,
+decisions taken without asking). ADRs: [0020](adr/0020-private-projects-local-only.md) private projects — a column
+on the project, enforced in one place, and live cloud jobs ended; [0021](adr/0021-opencode-local-per-run-key.md)
+`opencode-local` — a per-run key, a worktree home, a probed model and a capped autonomy. Scope split on 2026-11-27:
+graphify's AI semantic pass and the kernel-enforced sandbox are **M4.5a-3**.
+
+- **Private projects** (migration 0013, `projects.private`): only an agent the config declares `local: true` may
+  work there. The loader refuses that claim unless the agent's model is an alias served entirely by local providers
+  with no LiteLLM fallbacks, and a stored fleet row can no longer swap in a cloud model. One sentence everywhere —
+  "Private project — choose a local agent" — and, with no local agent, where to get one. The check sits in
+  `agent_check`, which now takes the whole `Project` so a call site cannot forget it, and runs **before every run
+  launch**: each level, each flow step, each retry, each resume after a usage reset. Create refuses the whole chain,
+  since a cloud fallback would leave the machine later. Paid overflow, reroute and pack flow steps refuse too. A
+  private project's jobs are recorded private, so Activity and Metrics label them "Private project".
+- **Turning it on with live cloud jobs** lists them first and asks: on confirm the running one is stopped and the
+  rest come back to you with "Project became private". Turning it off does not restart them.
+- **`opencode-local`**: OpenCode on the local model through LiteLLM, with ADR 0015's per-run key (one alias, no
+  budget, short-lived, handed over as a file, revoked on every outcome, swept after a crash). Its config, cache and
+  session database live in the job's `.switchboard/home`, never the owner's. Sharing, the update check, the
+  models.dev fetch, LSP downloads, npm plugin installs and the owner's own skills are off, using flag names read out
+  of the installed 1.19.6 binary.
+- **The spike, run before any of its UI** (docs/m45a2.md has the table): on this 4 GB card `qwen2.5-coder` 3b and 7b
+  emit **no tool calls at all** — they write the call out as text — while `qwen3:4b-instruct` does drive the tools
+  but, on a two-file task, edited the wrong file in one run of two and reported success. Your decision was to ship
+  it and say what it is. So the profile gained an **`agent`** role separate from `coder`, a **tool-call probe** runs
+  on hire and on a profile change (a model that fakes it makes the agent unavailable with that reason), autonomy is
+  **capped per profile** (1 on `small`), and the hire card, fleet card and New-job preview all carry the warning.
+- **A context window for every local alias** (`num_ctx`, pulled into this milestone): Ollama's default is 2048 and
+  0.40.17 **refuses** a longer prompt — `HTTP 400 "request (2932 tokens) exceeds the available context size"`. So
+  **any private chat, summary or title whose prompt passed about 2,000 tokens was answered with an error** until
+  now. Measured per model on the card (table in the guide): `small` takes 8192, and `local-agent` 32768 because an
+  agent's own prompt is ~9,500 tokens. Verified against LiteLLM v1.108.8 with a stub Ollama that `num_ctx` reaches
+  `/api/chat` as `options.num_ctx` on the `ollama_chat` path.
+- **Carry-overs, each fixed at the cause:** the fixture clock (every fixture instant from one module; a unit test
+  stops a real-clock date coming back; 17 baselines regenerated; 109 of 110 identical with the clock moved five
+  months on); the LiteLLM resync flake (a product bug — liveness was not recorded while a sync kept failing, so
+  Status claimed "up" exactly when it was down; **3 of 30 runs → 0 of 60**); the splash flake (the page now measures
+  its own fade instead of a wall-clock wait).
+- **Found on the way:** the autonomy dial announced an `aria-valuemax` it would refuse, so a screen-reader user was
+  not told about the cap; it now describes the range that can actually be chosen.
+- **Not built, and why:** the prepared OpenCode home (a hash-locked store seeded per job). Measured inside a sandbox
+  where npm was unreachable, OpenCode with those flags fetched nothing, where without them 26 packages appear — so
+  the store would be machinery for a fetch that does not happen. Both runs reached the model call (after plugins
+  load) but neither finished, so this is strong evidence rather than proof; revisited in M4.5a-3 with the sandbox.
+- **Checks:** router 589 pytest + ruff clean; portal tsc, eslint, vitest 119, Playwright (new `m45a2.spec` 7 tests),
+  `docs:check`; `VERSION` 0.11.0. No demo re-record.
+
+## Carry-over from M4.5a-2
+
+- **M4.5a-3:** graphify's AI semantic pass through Switchboard (lock the `openai` SDK only, no tiktoken; cap the
+  chunk budget from the routed alias's context with a safety margin, because without tiktoken graphify packs chunks
+  from `st_size // 4` and can undercount by ~3×), and the **kernel-enforced LiteLLM-only sandbox**. The mechanism is
+  spiked and measured: `unshare --map-root-user --net`, bring `lo` up, a stdlib relay on `127.0.0.1:4000` inside the
+  namespace forwarding to a unix socket the host serves, then fork and enter a nested user namespace that maps back
+  to the real uid before exec (`CLONE_NEWUSER` needs a single-threaded process; `--map-current-user` leaves CapEff 0
+  so `lo` cannot be brought up; `unshare --map-users=` needs `newuidmap`, which is not installed). Inside: uid 1000,
+  no capabilities, LiteLLM 200, everything else unreachable, DNS dead. **The bug to carry over:**
+  `socket.create_connection(addr, timeout)` leaves that timeout on the socket, so it times out *reads* too and kills
+  any call the local model takes longer than that to answer — connect with a deadline, then `settimeout(None)`.
+- **A finished sandboxed job** has not been captured; the two attempts died on that relay bug.
+- **Switchboard should run the project's tests, not take the agent's word** (M4.5b): the spike's agent reported
+  "Test coverage added" after `NO TESTS RAN`. The diff review should show what Switchboard ran — "Agent said tests
+  added — Switchboard ran them: 0 tests ran".
+- **`OLLAMA_KV_CACHE_TYPE=q8_0`** would shrink the KV cache and may allow a larger window on a small card; it is a
+  setting of the Ollama *server*, so measuring it means restarting Ollama with it set.
+- **`agent` models on medium and large profiles are unmeasured** — the probe will say whether they make tool calls,
+  but not whether they are good enough; `agent_max_autonomy` is a guess above `small`.
+- Still open from earlier: see "Carry-over from M4.5a" and "Carry-over from M2.5".
