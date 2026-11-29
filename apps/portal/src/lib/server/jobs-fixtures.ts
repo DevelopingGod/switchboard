@@ -341,6 +341,16 @@ function seed(): JobsStore {
       reviewer,
       // M6.5: the paid-overflow agent (runs only after "Paid — up to $X")
       agent("opencode-paid", "Paid overflow (OpenCode)", { cli: "opencode", paid: true, success: { done: 1, failed: 0, rate: 1 } }),
+      // M4.5a-2 (ADR 0021): the local agent — the one a private project can use, capped and labelled weak.
+      agent("opencode-local", "OpenCode (local model)", {
+        cli: "opencode",
+        local: true,
+        weak: "Small local models are weak agents. This one runs entirely on your machine, which is the point, but expect it to need more tries than a cloud agent \u2014 and read the diff before you approve it.",
+        cost: "none",
+        models: ["local-agent"],
+        model: "local-agent",
+        levels: { "0": null, "1": null, "2": "OpenCode (local model) is capped at autonomy 1 on your local-model profile: a model this size drove the tools but edited the wrong file and reported success, so you see a plan and a diff before anything is committed (Settings \u2192 Local models).", "3": OTHER_L3 },
+      }),
       ...optional,
     ],
     jobs,
@@ -362,6 +372,7 @@ const TEMPLATES = (): AgentTemplate[] => {
     { id: "claude-code", label: "Claude Code", cli: "claude", runnable: true, note: null, installed: true, models: by("claude-code").models, model: "claude-sonnet-5-5", levels: { "0": null, "1": null, "2": null, "3": CLAUDE_L3 } },
     { id: "codex", label: "Codex", cli: "codex", runnable: true, note: null, installed: true, models: [], model: null, levels: { "0": null, "1": null, "2": null, "3": OTHER_L3 } },
     { id: "opencode", label: "OpenCode", runnable: true, note: null, installed: true, models: ["opencode/big-pickle"], model: "opencode/big-pickle", levels: { "0": null, "1": null, "2": null, "3": OTHER_L3 } },
+    { id: "opencode-local", label: "OpenCode (local model)", cli: "opencode", runnable: true, note: null, installed: true, models: ["local-agent"], model: "local-agent", local: true, weak: "Small local models are weak agents. This one runs entirely on your machine, which is the point, but expect it to need more tries than a cloud agent \u2014 and read the diff before you approve it.", levels: { "0": null, "1": null, "2": "OpenCode (local model) is capped at autonomy 1 on your local-model profile: a model this size drove the tools but edited the wrong file and reported success, so you see a plan and a diff before anything is committed (Settings \u2192 Local models).", "3": OTHER_L3 } },
     { id: "gemini-cli", label: "Gemini CLI", runnable: false, note: "Not verified for jobs yet (only a Windows install was found).", installed: false, models: [], model: null, levels: NOT_VERIFIED("Gemini CLI") },
     { id: "grok-build", label: "Grok Build", runnable: false, note: "Not verified for jobs yet.", installed: false, models: [], model: null, levels: NOT_VERIFIED("Grok Build") },
   ];

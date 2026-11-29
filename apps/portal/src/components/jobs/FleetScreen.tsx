@@ -75,6 +75,8 @@ function AgentCard({ a, onEdit, projects, pro }: { a: AgentRow; onEdit: () => vo
 
         {a.role && <p className="line-clamp-2 text-sm text-ink-muted">{a.role}</p>}
         {a.paid && <p className="text-sm text-ink-muted">{tSubs("job.paidAgentNote")}</p>}
+        {/* M4.5a-2 (ADR 0021): a small local model is a weak agent, and the card says so. */}
+        {a.weak && <p className="text-sm text-warn">{a.weak}</p>}
         {a.note && !a.runnable && <p className="text-sm text-ink-muted">{a.note}</p>}
 
         {a.runnable && (

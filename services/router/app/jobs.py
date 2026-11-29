@@ -687,6 +687,9 @@ async def preview(
         "waits_until": waits_until.isoformat() if waits_until else None,
         "paid": paid,
         "paid_budget_usd": paid_budget_usd,
+        # M4.5a-2 (ADR 0021): if a local agent would take this job, say plainly what that means before
+        # it runs — the same sentence the hire card carries.
+        "weak": chosen.weak if chosen else None,
         "overflow": {"ready": ov["ready"], "left_usd": ov["left_usd"], "model": ov["model"]},
         "flow": flow or None,
     }

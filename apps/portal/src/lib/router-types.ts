@@ -693,6 +693,8 @@ export interface JobPreview {
   waits_until?: string | null;
   paid?: boolean;
   paid_budget_usd?: number | null;
+  /** M4.5a-2 (ADR 0021): a local agent would take this job — what that means, before it runs. */
+  weak?: string | null;
   overflow?: { ready: boolean; left_usd: number | null; model: string | null };
 }
 
@@ -842,6 +844,8 @@ export interface AgentRow {
   paid?: boolean;
   /** M4.5a-2 (ADR 0020): talks only to a local model, so a private project may use it. */
   local?: boolean;
+  /** M4.5a-2 (ADR 0021): what to say before relying on it — a small local model is a weak agent. */
+  weak?: string | null;
   subscription?: SubscriptionView | null;
 }
 
@@ -855,6 +859,9 @@ export interface AgentTemplate {
   models: string[];
   model: string | null;
   levels: Record<string, string | null>;
+  /** M4.5a-2 (ADR 0021): a local agent, and the plain warning the hire card shows for it. */
+  local?: boolean;
+  weak?: string | null;
 }
 
 export interface AgentsResponse {

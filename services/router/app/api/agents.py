@@ -138,8 +138,10 @@ def _agent_json(
         "monthly_budget_list_usd": monthly,
         "account": a.account,
         "paid": a.paid,
-        # M4.5a-2 (ADR 0020): only a local agent may work in a private project.
+        # M4.5a-2 (ADR 0020/0021): only a local agent may work in a private project, and the UI has to
+        # say plainly that a small local model is a weak agent.
         "local": a.local,
+        "weak": a.weak,
         "subscription": None,  # filled by the caller: the usage window of the agent's account (M6.5)
     }
 
@@ -173,6 +175,9 @@ async def list_agents(session: AsyncSession = Depends(get_session)) -> dict[str,
                 "models": list(t.models),
                 "model": t.model,
                 "levels": {str(n): t.level_unavailable(lv) for n, lv in sorted(reg.levels.items())},
+                # M4.5a-2 (ADR 0021): a local agent, and what the hire card must say about it.
+                "local": t.local,
+                "weak": t.weak,
             }
             for t in base.agents.values()
             if not t.paid

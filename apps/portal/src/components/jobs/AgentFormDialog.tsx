@@ -53,9 +53,11 @@ export default function AgentFormDialog({
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
+  // Every level the agent says it can't run, with its reason — level 3's missing sandbox, and (M4.5a-2,
+  // ADR 0021) a local agent's autonomy cap, which depends on the local-model profile.
   const off: Record<number, string> = {};
-  const l3 = (agent?.levels ?? tpl?.levels)?.["3"];
-  if (l3) off[3] = l3;
+  for (const [n, why] of Object.entries((agent?.levels ?? tpl?.levels) ?? {})) if (why) off[Number(n)] = why;
+  const weak = agent?.weak ?? tpl?.weak ?? null;
   const models = agent?.models.length ? agent.models : (tpl?.models ?? []);
 
   const submit = async (e: React.FormEvent) => {
@@ -112,11 +114,20 @@ export default function AgentFormDialog({
                     <span className={t.runnable ? "" : "text-ink-muted"}>
                       <span className="font-semibold">{t.label}</span>
                       {why && <span className="block text-[0.8125rem] text-ink-muted">{why}</span>}
+                      {t.weak && !why && (
+                        <span className="block text-[0.8125rem] text-ink-muted">{t.weak}</span>
+                      )}
                     </span>
                   </label>
                 );
               })}
             </fieldset>
+          )}
+          {/* M4.5a-2 (ADR 0021): a small local model is a weak agent, said before you rely on it. */}
+          {weak && (
+            <p role="note" className="text-[0.8125rem] text-warn">
+              {weak}
+            </p>
           )}
 
           <div className="grid gap-1.5">
@@ -184,7 +195,12 @@ export default function AgentFormDialog({
                 {tJobs("hire.autonomy")}: {level} · {NAMES[level]}
               </p>
               <p className="text-ink-muted">{tJobs("hire.autonomyHelp")}</p>
-              {off[3] && <p className="text-[0.8125rem] text-ink-muted">{tJobs("autonomy.off", { reason: off[3] })}</p>}
+              {/* M4.5a-2: every level that is off, with its reason — not only level 3's missing sandbox. */}
+              {Object.entries(off).map(([n, reason]) => (
+                <p key={n} className="text-[0.8125rem] text-ink-muted">
+                  {tJobs("autonomy.off", { reason })}
+                </p>
+              ))}
             </div>
           </div>
 

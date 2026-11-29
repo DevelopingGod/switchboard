@@ -75,9 +75,8 @@ test.describe("private projects", () => {
 
     await ask.getByRole("button", { name: "Turn Private on" }).click();
     await expect(privateSwitch(page, "mathutils")).toHaveAttribute("aria-checked", "true");
-    // Without a local agent a private project can run nothing, and the switch says where to fix that.
-    await expect(card).toContainText("No local agent is set up yet");
-    await expect(card).toContainText("Settings → Local models");
+    // A local agent is set up, so the switch does not warn that the project can run nothing.
+    await expect(card).not.toContainText("No local agent is set up yet");
 
     await page.reload();
     await ready(page);
@@ -89,6 +88,28 @@ test.describe("private projects", () => {
       await ready(page);
       await expect(page.getByRole("main")).not.toContainText("Running");
     }
+  });
+
+  test("the local agent is offered, labelled weak, and capped", async ({ page }) => {
+    await page.goto(`${urls.main}/jobs/agents`);
+    await ready(page);
+    const card = page.getByRole("listitem").filter({ hasText: "OpenCode (local model)" }).first();
+    await expect(card).toContainText("Small local models are weak agents");
+    await expect(card).toContainText("read the diff before you approve it");
+  });
+
+  test("hiring it repeats the warning and offers no autonomy above the cap", async ({ page }) => {
+    await page.goto(`${M}/jobs/agents`);
+    await ready(page);
+    await page.getByRole("button", { name: /Hire/ }).first().click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("radio", { name: /OpenCode \(local model\)/ }).check();
+    await expect(dialog.getByRole("note")).toContainText("Small local models are weak agents");
+    // the autonomy dial offers nothing above the cap, and says why
+    await expect(dialog).toContainText("capped at autonomy 1");
+    await expect(dialog).toContainText("Settings → Local models");
+    const dial = dialog.getByRole("slider", { name: /autonomy/i });
+    await expect(dial).toHaveAttribute("aria-valuemax", "1");
   });
 
   test("a project with no live jobs switches straight away, and off again", async ({ page }) => {
