@@ -63,7 +63,10 @@ Verified before building (2026-11-28, this machine):
 - Turning Private on returns the live cloud jobs first (`GET /projects/{id}/private-impact`, and a 409
   `private_affects_jobs` with the list if `confirm` is missing). On confirm: a running job is stopped like
   any stopped job, anything queued or waiting is handed back to you. Turning Private off does not restart
-  them. Every move is a `job_events` row.
+  them. Every move is a `job_events` row. **Only jobs that would run without the owner doing anything**
+  (queued, running, waiting for a reset) are listed: one already stopped at a gate cannot run until it is
+  approved, and the check before every run launch refuses it then — listing it here would mean "ending" a
+  job that has already stopped, and the question would come back every time the switch was used.
 - A private project's jobs are recorded with `requests.private = true`, so Activity and Metrics label them
   "Private project" instead of showing the job's name, and a title search never matches them — the same
   treatment a private chat already gets.

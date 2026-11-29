@@ -399,3 +399,31 @@ def test_no_local_alias_has_a_cloud_stand_in_or_a_fallback():
         assert not agents_mod._alias_fallbacks(alias), f"{alias} falls back"
         for d in reg.alias(alias):
             assert reg.providers[d.provider].privacy == "local"
+
+
+async def test_a_job_already_waiting_for_you_is_not_listed_again(client, fakes, session):
+    """The switch lists what would run on its own. A job at a gate cannot, and `agent_check` refuses it
+    at its next launch — listing it would "end" something already stopped, every time (M4.5a-2)."""
+    job = await start(client, agent="claude-code", autonomy=1)
+    jid = job["id"]
+    j = await get(session, jid)
+    pid = j.project_id
+    j.status, j.gate = "needs_approval", "plan"
+    await session.commit()
+
+    impact = await client.get(f"/projects/{pid}/private-impact", headers=ADMIN)
+    assert impact.status_code == 200 and impact.json()["jobs"] == []
+    # so the switch goes on without a question
+    r = await set_private(client, pid, confirm=False)
+    assert r.status_code == 200 and r.json()["private"] is True
+    # and the job is still yours to review, untouched
+    j = await get(session, jid)
+    assert (j.status, j.gate) == ("needs_approval", "plan")
+    # approving it would start the next run, and that run is refused
+    reg = load_agents()
+    project = await session.get(Project, pid)
+    clis, bwrap = await jobs.host_facts()
+    why = await jobs.agent_check(
+        session, reg, reg.agents["claude-code"], reg.levels[1], project, clis, bwrap
+    )
+    assert why == "Private project — choose a local agent"

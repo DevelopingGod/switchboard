@@ -990,6 +990,9 @@ graphify's AI semantic pass and the kernel-enforced sandbox are **M4.5a-3**.
 - **Switchboard should run the project's tests, not take the agent's word** (M4.5b): the spike's agent reported
   "Test coverage added" after `NO TESTS RAN`. The diff review should show what Switchboard ran — "Agent said tests
   added — Switchboard ran them: 0 tests ran".
+- **A private chat still cannot become a job at all** ("A private chat stays on this computer: it can't become a
+  cloud agent job", M2). Now that a local agent exists, running it on `opencode-local` would keep that promise —
+  but the job's prompt is stored in Paperclip, so it needs its own thought rather than a quiet change here.
 - **`OLLAMA_KV_CACHE_TYPE=q8_0`** would shrink the KV cache and may allow a larger window on a small card; it is a
   setting of the Ollama *server*, so measuring it means restarting Ollama with it set.
 - **`agent` models on medium and large profiles are unmeasured** — the probe will say whether they make tool calls,

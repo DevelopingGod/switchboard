@@ -25,6 +25,10 @@ from app.paperclip import Paperclip
 
 log = logging.getLogger("app.api.projects")
 
+# M4.5a-2 (ADR 0020): the statuses a job runs on from by itself. `needs_approval` is deliberately not
+# here: that job is already waiting for you, and `agent_check` refuses it at the next launch.
+WOULD_RUN = ("queued", "running", "waiting_reset")
+
 router = APIRouter(tags=["projects"], dependencies=[Depends(require_admin)])
 
 
@@ -207,10 +211,15 @@ async def _impact(session: AsyncSession, reg: Any, p: Project) -> dict[str, Any]
     and the ones that have not started their next run (handed back to you).
 
     This answers "what *would* happen", so it asks whether each job's agent is local rather than going
-    through `jobs.private_block` (which says nothing until the project already is private)."""
+    through `jobs.private_block` (which says nothing until the project already is private).
+
+    Only jobs that would run **without you doing anything** are listed. One already waiting at a gate
+    cannot run until you approve it, and the check before every run launch refuses it then — so listing
+    it here would mean ending a job that has already stopped, and the question would come back every
+    time the switch was used."""
     rows = (
         await session.scalars(
-            select(Job).where(Job.project_id == p.id, Job.status.in_(jobs.ACTIVE)).order_by(Job.id)
+            select(Job).where(Job.project_id == p.id, Job.status.in_(WOULD_RUN)).order_by(Job.id)
         )
     ).all()
     # A job whose agent has since left the fleet counts too: it can't be proved local any more.

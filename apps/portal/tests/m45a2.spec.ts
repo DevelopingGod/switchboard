@@ -113,15 +113,24 @@ test.describe("private projects", () => {
     await expect(dial).toHaveAttribute("aria-valuemax", "1");
   });
 
-  test("a project with no live jobs switches straight away, and off again", async ({ page }) => {
+  test("with no live jobs left it switches straight away, and off again", async ({ page }) => {
+    // mathutils has none now: the test above ended them. A project that still has live cloud jobs
+    // always asks first — notes-app does, which is what the second test covers.
     await page.goto(`${M}/settings/projects`);
     await ready(page);
-    await privateSwitch(page, "notes-app").click();
-    await expect(privateSwitch(page, "notes-app")).toHaveAttribute("aria-checked", "true");
-    await privateSwitch(page, "notes-app").click();
-    await expect(privateSwitch(page, "notes-app")).toHaveAttribute("aria-checked", "false");
+    const sw = () => privateSwitch(page, "mathutils");
+    await expect(sw()).toHaveAttribute("aria-checked", "true");
+    await sw().click();
+    await expect(sw()).toHaveAttribute("aria-checked", "false"); // off needs no question
     await page.reload();
     await ready(page);
-    await expect(privateSwitch(page, "notes-app")).toHaveAttribute("aria-checked", "false");
+    await expect(sw()).toHaveAttribute("aria-checked", "false");
+
+    await sw().click();
+    await expect(projectCard(page, "mathutils").getByRole("alertdialog")).toBeHidden(); // nothing to ask
+    await expect(sw()).toHaveAttribute("aria-checked", "true");
+    await page.reload();
+    await ready(page);
+    await expect(sw()).toHaveAttribute("aria-checked", "true");
   });
 });

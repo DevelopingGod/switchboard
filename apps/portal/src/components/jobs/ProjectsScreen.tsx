@@ -179,8 +179,8 @@ function ProjectPrivate({
   const [asking, setAsking] = React.useState<PrivateImpact["jobs"] | null>(null);
 
   // The switch shows the server's answer, with the value being saved laid over it until the server
-  // agrees. Keeping it in local state instead meant the two could disagree: saving revalidates this
-  // page, and the fresh `p` that arrives a moment later would flip the switch back (seen under load).
+  // agrees. Saving revalidates this page, so a fresh `p` arrives a moment later; holding the state
+  // locally instead would leave two copies of the truth to keep in step.
   const [pending, setPending] = React.useState<boolean | null>(null);
   if (pending !== null && pending === !!p.private) setPending(null);
   const on = pending ?? !!p.private;

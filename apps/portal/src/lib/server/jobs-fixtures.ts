@@ -19,7 +19,6 @@ import type {
 } from "../router-types";
 import type { Result } from "./router";
 import { JOBS_T0, nowIso } from "./fixture-clock";
-import { ACTIVE } from "../job-format";
 
 /**
  * Jobs, the agent fleet and projects for PORTAL_DATA=fixture (M4b): tests, screenshots and the bundle
@@ -530,8 +529,12 @@ function accountsRoute<T>(method: string, p: string, b: Record<string, unknown>)
     const s2 = jobsStore();
     const pr = s2.projects.find((x) => x.id === Number(m![1]));
     if (!pr) return fail(404, "no such project");
+    // Only what would run without you: a job already at a gate is refused at its next launch instead.
     const live = s2.jobs.filter(
-      (j) => j.project_id === pr.id && ACTIVE.includes(j.status) && !s2.agents.find((a) => a.id === j.agent)?.local,
+      (j) =>
+        j.project_id === pr.id &&
+        (["queued", "running", "waiting_reset"] as const).some((st) => st === j.status) &&
+        !s2.agents.find((a) => a.id === j.agent)?.local,
     );
     const rows = live.map((j) => ({
       id: j.id,
