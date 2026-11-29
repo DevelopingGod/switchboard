@@ -995,3 +995,13 @@ graphify's AI semantic pass and the kernel-enforced sandbox are **M4.5a-3**.
 - **`agent` models on medium and large profiles are unmeasured** — the probe will say whether they make tool calls,
   but not whether they are good enough; `agent_max_autonomy` is a guess above `small`.
 - Still open from earlier: see "Carry-over from M4.5a" and "Carry-over from M2.5".
+
+### Changes on your machine (outside the repo), M4.5a-2
+
+- **Router image rebuilt** (the `local-agent` alias and `num_ctx` need it) and the container restarted; migration
+  0013 ran on your router database.
+- **LiteLLM deployments now carry `num_ctx`**: `local`, `private`, `local-think`, `local-vision` and the `ollama/*`
+  wildcard at 8192, `local-agent` at 32768.
+- **Jobs 21 and 22** in `~/switchboard-playground`, both waiting for you on `opencode-local` (worktrees kept per the
+  retention setting). The playground's Private switch was turned on for the proof and **turned back off**.
+- `~/.switchboard/overflow/` is empty again; no `sb-` key is left in LiteLLM.
