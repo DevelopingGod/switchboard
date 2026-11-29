@@ -39,6 +39,10 @@ export function eventText(e: JobEventRow, job: Pick<JobView, "agent_label">): st
       return tJobs(`timeline.${e.kind}` as JobsKey, { branch: s(e.branch) });
     case "approval_expired":
       return tJobs("timeline.approval_expired", { hours: s(e.hours) });
+    case "local_key":
+    case "local_key_revoked":
+    case "became_private":
+      return tJobs(`timeline.${e.kind}` as JobsKey);
     case "failed":
     case "stopped":
       return tJobs(`timeline.${e.kind}` as JobsKey, { error: s(e.error) });

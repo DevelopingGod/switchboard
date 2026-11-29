@@ -122,9 +122,15 @@ test.describe("read-only", () => {
   for (const scheme of ["light", "dark"] as const) {
     test.describe(`axe · ${scheme}`, () => {
       test.use({ colorScheme: scheme });
-      test("agents (Pro), waiting job with its options open, status, settings, custom metrics", async ({ page }) => {
+      // M4.5a-2: one test per page. As one test it scanned eight pages on a single budget and tipped
+      // over the limit under load once the Agents page gained a card — and a failure never said which
+      // page was at fault. Split, each page is scanned well inside its own budget and names itself.
+      test("agents (Pro)", async ({ page }) => {
         await open(page, "/jobs/agents", "pro");
         await axe(page, `agents pro ${scheme}`);
+      });
+
+      test("a waiting job with its options open", async ({ page }) => {
         await open(page, "/jobs/31");
         const panel = page.getByTestId("limit-panel");
         await panel.getByRole("button", { name: "Run on another agent" }).click();
@@ -133,14 +139,23 @@ test.describe("read-only", () => {
         await panel.getByRole("button", { name: "Use paid overflow" }).click();
         await panel.getByText("Paid overflow is off (Settings → Subscriptions).").waitFor();
         await axe(page, `job 31 paid ${scheme}`);
+      });
+
+      test("the board filtered to waiting jobs, and Status", async ({ page }) => {
         await open(page, "/jobs?status=waiting_reset");
         await axe(page, `board waiting ${scheme}`);
         await open(page, "/status");
         await axe(page, `status ${scheme}`);
+      });
+
+      test("Settings, and Settings → Projects", async ({ page }) => {
         await open(page, "/settings");
         await axe(page, `settings ${scheme}`);
         await open(page, "/settings/projects");
         await axe(page, `projects ${scheme}`);
+      });
+
+      test("Metrics over a custom range", async ({ page }) => {
         await open(page, "/metrics?range=custom&first=2026-11-10&last=2026-11-20", "pro");
         await page.getByRole("region", { name: "Subscription windows" }).waitFor();
         await axe(page, `metrics custom ${scheme}`);

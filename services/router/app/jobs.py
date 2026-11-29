@@ -1735,7 +1735,10 @@ async def _end_paid_run(session: AsyncSession, job: Job, agent: AgentDef) -> Non
     if spent:
         job.cost_usd = float(job.cost_usd or 0) + spent
         job.list_price_usd = float(job.list_price_usd or 0) + spent
-    await event(session, job, "paid_key_revoked", spent_usd=round(spent, 6))
+    # The event says which kind of key it was: a local run spends nothing, so "paid_key_revoked" on a
+    # local job's timeline read as if money had been involved (seen live on job 21).
+    kind = "paid_key_revoked" if agent.paid else "local_key_revoked"
+    await event(session, job, kind, **({"spent_usd": round(spent, 6)} if agent.paid else {}))
     await session.commit()
 
 

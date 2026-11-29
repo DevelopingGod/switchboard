@@ -125,6 +125,10 @@ export const jobsStrings = {
     failed: "Failed: {error}",
     stopped: "Stopped: {error}",
     kind: { read_only: "read-only", edit: "editing", full: "full-auto" },
+    // M4.5a-2 (ADRs 0020/0021): the local agent's own key, and the Private switch ending a job.
+    local_key: "Gave the agent a key for your local model only, just for this run.",
+    local_key_revoked: "Took that key back.",
+    became_private: "This project became private, so the job stopped here.",
     other: "{kind}",
   },
   log: {

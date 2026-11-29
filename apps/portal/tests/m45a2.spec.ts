@@ -9,11 +9,12 @@ import { ready } from "./helpers";
  * router (services/router/tests/test_private_projects.py); this covers what the owner sees.
  */
 
-// The mutating fixture server keeps its state for the whole run, and turning Private on genuinely ends
-// the project's live jobs — so these read as one story, in order, rather than pretending to be separate.
+// Turning Private on genuinely ends the project's live jobs, which other specs run against — so these
+// use their own fixture server. Its state lasts the whole run, so they read as one story, in order,
+// rather than pretending to be separate.
 test.describe.configure({ mode: "serial" });
 
-const M = urls.mutating;
+const M = urls.private;
 
 const projectCard = (page: Page, name: string) => page.getByRole("listitem").filter({ hasText: name }).first();
 const privateSwitch = (page: Page, name: string) =>

@@ -984,7 +984,9 @@ graphify's AI semantic pass and the kernel-enforced sandbox are **M4.5a-3**.
   no capabilities, LiteLLM 200, everything else unreachable, DNS dead. **The bug to carry over:**
   `socket.create_connection(addr, timeout)` leaves that timeout on the socket, so it times out *reads* too and kills
   any call the local model takes longer than that to answer — connect with a deadline, then `settimeout(None)`.
-- **A finished sandboxed job** has not been captured; the two attempts died on that relay bug.
+- **A finished sandboxed job** has not been captured: two attempts died on that relay bug, and a third, with the
+  bug fixed, produced no output in nine minutes — so something else in the sandbox stalls OpenCode. Worth finding
+  before the sandbox ships.
 - **Switchboard should run the project's tests, not take the agent's word** (M4.5b): the spike's agent reported
   "Test coverage added" after `NO TESTS RAN`. The diff review should show what Switchboard ran — "Agent said tests
   added — Switchboard ran them: 0 tests ran".
