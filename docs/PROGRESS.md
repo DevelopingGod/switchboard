@@ -993,9 +993,9 @@ graphify's AI semantic pass and the kernel-enforced sandbox are **M4.5a-3**.
   used. It lists queued, running and waiting-for-a-reset jobs only. The switch itself now renders the server's
   answer with the value being saved laid over it, instead of keeping a second copy of the truth.
 - **Checks:** router 592 pytest + ruff clean; hostprobe 114 unittest; portal tsc, eslint, vitest 119, Playwright
-  (new `m45a2.spec`, 7 tests), console guard 16, JS ≤ 187.1 KB per route, `test:bundle`, `docs:check`; 19 visual
-  baselines regenerated (the fixture clock, the new switch, the new agent card); `VERSION` 0.11.0. No demo
-  re-record.
+  **520 passed, none failing** (new `m45a2.spec`, 7 tests, 4 clean runs in a row), console guard 16,
+  JS ≤ 187.1 KB per route, `test:bundle`, `docs:check`; 19 visual baselines regenerated (the fixture clock, the
+  new switch, the new agent card); `VERSION` 0.11.0. No demo re-record.
 
 ## Carry-over from M4.5a-2
 
