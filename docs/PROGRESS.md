@@ -26,7 +26,7 @@
 | M4.5a Workflow packs foundation | ✅ Done (PR in review) | m45a | Opus 5.5 | Registry + locks, pack store (read-only, re-hashed before use), installer via hostprobe, per-project pack settings, worktree-only setup, OpenSpec propose → apply → archive as one job, graphify auto-pack with holdout, cached tokens, export warning; ADRs 0018/0019; see M4.5a outcome |
 | M4.5a-2 Private projects + local agent | ✅ Done (PR in review) | m45a2 | Opus 5, high | Private project switch enforced in the router before every run, `opencode-local` (probed, capped, state in the worktree), a context window for every local alias, three carry-overs fixed at the cause; ADRs 0020/0021; see M4.5a-2 outcome |
 | M4.5a-3 graphify's AI pass + the enforced sandbox | ⏳ | — | — | graphify's semantic pass through Switchboard (local alias only when private, chunk cap from the alias's context), and the kernel-enforced LiteLLM-only sandbox; split from M4.5a-2 on 2026-11-27 |
-| M4.5b Workflow packs: routing and UI | ⏳ | — | — | Phase routing (`pack_routes`), composer chips, artifacts view, project presets, gstack, community index fetch |
+| M4.5b Workflow packs: routing and UI | ⏳ | — | — | Phase routing (`pack_routes`), composer chips, artifacts view, project presets, gstack, community index fetch; **the diff review shows the tests Switchboard ran, not the agent's claim** (added 2026-11-29) |
 | M5 Studio | ⏳ | — | Sonnet 5.5, medium | |
 | M5.5 Content Studio | ⏳ | — | Sonnet 5.5, medium | |
 | M6 Metrics | ✅ Merged | m6 / #14 | Opus 5.5 | One costs table deduped by LiteLLM call id, 15-minute rollups via triggers, `/metrics` Simple + Pro, honest net savings with Subscriptions, SVG charts (ADR 0011), CSV export, Agents No cap; see M6 outcome |
