@@ -31,26 +31,26 @@ test.describe("private projects", () => {
   test("turning it on lists the live cloud jobs and does nothing until you confirm", async ({ page }) => {
     await page.goto(`${M}/settings/projects`);
     await ready(page);
-    const card = projectCard(page, "mathutils");
-    await privateSwitch(page, "mathutils").click();
+    const card = projectCard(page, "notes-app");
+    await privateSwitch(page, "notes-app").click();
 
     const ask = card.getByRole("alertdialog");
     await expect(ask).toContainText("running on a cloud agent");
     await expect(ask.getByRole("listitem").first()).toContainText("#");
-    await expect(privateSwitch(page, "mathutils")).toHaveAttribute("aria-checked", "false"); // not yet
+    await expect(privateSwitch(page, "notes-app")).toHaveAttribute("aria-checked", "false"); // not yet
 
     await ask.getByRole("button", { name: "Cancel" }).click();
     await expect(ask).toBeHidden();
     await page.reload();
     await ready(page);
-    await expect(privateSwitch(page, "mathutils")).toHaveAttribute("aria-checked", "false");
+    await expect(privateSwitch(page, "notes-app")).toHaveAttribute("aria-checked", "false");
   });
 
   test("no serious or critical axe violations on the switch and its question", async ({ page }) => {
     await page.goto(`${M}/settings/projects`);
     await ready(page);
-    await privateSwitch(page, "mathutils").click();
-    await expect(projectCard(page, "mathutils").getByRole("alertdialog")).toBeVisible();
+    await privateSwitch(page, "notes-app").click();
+    await expect(projectCard(page, "notes-app").getByRole("alertdialog")).toBeVisible();
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       const results = await new AxeBuilder({ page })
@@ -65,8 +65,8 @@ test.describe("private projects", () => {
   test("confirming ends those jobs and the project stays private across a reload", async ({ page }) => {
     await page.goto(`${M}/settings/projects`);
     await ready(page);
-    const card = projectCard(page, "mathutils");
-    await privateSwitch(page, "mathutils").click();
+    const card = projectCard(page, "notes-app");
+    await privateSwitch(page, "notes-app").click();
     const ask = card.getByRole("alertdialog");
     await expect(ask.getByRole("listitem").first()).toBeVisible();
     const listed = (await ask.getByRole("listitem").allInnerTexts())
@@ -75,13 +75,13 @@ test.describe("private projects", () => {
     expect(listed.length).toBeGreaterThan(0);
 
     await ask.getByRole("button", { name: "Turn Private on" }).click();
-    await expect(privateSwitch(page, "mathutils")).toHaveAttribute("aria-checked", "true");
+    await expect(privateSwitch(page, "notes-app")).toHaveAttribute("aria-checked", "true");
     // A local agent is set up, so the switch does not warn that the project can run nothing.
     await expect(card).not.toContainText("No local agent is set up yet");
 
     await page.reload();
     await ready(page);
-    await expect(privateSwitch(page, "mathutils")).toHaveAttribute("aria-checked", "true");
+    await expect(privateSwitch(page, "notes-app")).toHaveAttribute("aria-checked", "true");
 
     // Each job it named has stopped or come back to you; none is still running.
     for (const id of listed) {
@@ -113,19 +113,13 @@ test.describe("private projects", () => {
     await expect(dial).toHaveAttribute("aria-valuemax", "1");
   });
 
-  test("with no live jobs left it switches straight away, and off again", async ({ page }) => {
-    // mathutils has none now: the test above ended them. A project that still has live cloud jobs
-    // always asks first — notes-app does, which is what the second test covers.
+  test("a project with nothing that would run switches straight away, and off again", async ({ page }) => {
+    // mathutils' only live job sits at a gate: it cannot run until you approve it, and the check before
+    // every run launch refuses it then — so the switch has nothing to ask about.
     await page.goto(`${M}/settings/projects`);
     await ready(page);
     const sw = () => privateSwitch(page, "mathutils");
-    await expect(sw()).toHaveAttribute("aria-checked", "true");
-    await sw().click();
-    await expect(sw()).toHaveAttribute("aria-checked", "false"); // off needs no question
-    await page.reload();
-    await ready(page);
-    await expect(sw()).toHaveAttribute("aria-checked", "false");
-
+    await expect(sw()).toHaveAttribute("aria-checked", "false"); // untouched by the tests above
     await sw().click();
     await expect(projectCard(page, "mathutils").getByRole("alertdialog")).toBeHidden(); // nothing to ask
     await expect(sw()).toHaveAttribute("aria-checked", "true");
