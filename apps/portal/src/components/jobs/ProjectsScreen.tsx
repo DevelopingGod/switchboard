@@ -175,9 +175,15 @@ function ProjectPrivate({
 }) {
   const { push } = useToast();
   const ids = React.useId();
-  const [on, setOn] = React.useState(!!p.private);
   const [busy, setBusy] = React.useState(false);
   const [asking, setAsking] = React.useState<PrivateImpact["jobs"] | null>(null);
+
+  // The switch shows the server's answer, with the value being saved laid over it until the server
+  // agrees. Keeping it in local state instead meant the two could disagree: saving revalidates this
+  // page, and the fresh `p` that arrives a moment later would flip the switch back (seen under load).
+  const [pending, setPending] = React.useState<boolean | null>(null);
+  if (pending !== null && pending === !!p.private) setPending(null);
+  const on = pending ?? !!p.private;
 
   const apply = async (next: boolean, confirm: boolean) => {
     setBusy(true);
@@ -185,12 +191,12 @@ function ProjectPrivate({
     const r = await setProjectPrivate(p.id, next, confirm);
     setBusy(false);
     if (!r.ok) {
-      setOn(!!p.private);
+      setPending(null); // back to whatever the server says
       onError(r.error);
       return false;
     }
     setAsking(null);
-    setOn(next);
+    setPending(next);
     const counts = [
       r.data.stopped.length ? tJobs("projects.privateStopped", { n: r.data.stopped.length }) : null,
       r.data.handed_back.length ? tJobs("projects.privateHandedBack", { n: r.data.handed_back.length }) : null,
@@ -204,7 +210,7 @@ function ProjectPrivate({
   };
 
   const toggle = async (next: boolean) => {
-    setOn(next);
+    setPending(next);
     if (!next) {
       await apply(false, false);
       return;
@@ -212,7 +218,7 @@ function ProjectPrivate({
     const impact = await loadPrivateImpact(p.id);
     if (impact.ok && impact.data.jobs.length > 0) {
       setAsking(impact.data.jobs);
-      setOn(false); // not yet: the switch follows the answer
+      setPending(null); // not yet: the switch goes back to the server's answer until you confirm
       return;
     }
     await apply(true, false);
