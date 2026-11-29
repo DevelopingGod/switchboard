@@ -969,8 +969,31 @@ graphify's AI semantic pass and the kernel-enforced sandbox are **M4.5a-3**.
   where npm was unreachable, OpenCode with those flags fetched nothing, where without them 26 packages appear — so
   the store would be machinery for a fetch that does not happen. Both runs reached the model call (after plugins
   load) but neither finished, so this is strong evidence rather than proof; revisited in M4.5a-3 with the sandbox.
-- **Checks:** router 589 pytest + ruff clean; portal tsc, eslint, vitest 119, Playwright (new `m45a2.spec` 7 tests),
-  `docs:check`; `VERSION` 0.11.0. No demo re-record.
+- **Live proof (2026-11-29, `~/switchboard-playground`):** with the project private, Claude Code was refused at
+  preview *and* at create with "Private project — choose a local agent", and paid overflow with its own reason;
+  before the switch the same preview was fine. **Job 21** (`opencode-local`, autonomy 1) planned the change and
+  stopped at its plan gate, **job 22** (autonomy 0) read the file and reported it correctly. While job 21 ran its
+  key was `sb-local-job-21-r0-a0`, `models=['local-agent']`, no budget, expiring 2 h 30 m out, the file 600 in a
+  700 folder; afterwards no `sb-` key and no file remained. LiteLLM's spend log for the day: **5 calls, every one
+  `ollama_chat/qwen3:4b-instruct-2507-q4_K_M`**, tagged `sb-job-21` + `switchboard-local` — no cloud deployment.
+  A 4,597-entry fingerprint of the owner's agent folders shows **no file added, removed or changed**; one
+  directory's mtime moved per job, chased down to Switchboard's own `opencode auth list` login check (hostprobe,
+  the owner's home, predates this milestone), not to the agent's run.
+- **Found while running the whole suite, and fixed:** the `m45a2` spec was ending the live jobs other specs run
+  against, so it has its own fixture server now; a test matched `getByLabel("Model")` loosely and caught the new
+  agent's label; one axe test scanned eight pages on a single budget and tipped over once the Agents page gained a
+  card, so it is one test per page now; the splash test read pointer-events after the fade could already have
+  finished and put a 200 ms lower bound on a 250 ms timer; and the spec had its two fixture projects the wrong way
+  round (notes-app is the one with jobs that would run by themselves).
+- **Changed because testing it showed the rule was wrong:** the switch listed every active job, including ones
+  already stopped at a gate. Those cannot run until you approve them and the per-run check refuses them then, so
+  listing them meant "ending" a job that had already stopped — and the question came back every time the switch was
+  used. It lists queued, running and waiting-for-a-reset jobs only. The switch itself now renders the server's
+  answer with the value being saved laid over it, instead of keeping a second copy of the truth.
+- **Checks:** router 592 pytest + ruff clean; hostprobe 114 unittest; portal tsc, eslint, vitest 119, Playwright
+  (new `m45a2.spec`, 7 tests), console guard 16, JS ≤ 187.1 KB per route, `test:bundle`, `docs:check`; 19 visual
+  baselines regenerated (the fixture clock, the new switch, the new agent card); `VERSION` 0.11.0. No demo
+  re-record.
 
 ## Carry-over from M4.5a-2
 
