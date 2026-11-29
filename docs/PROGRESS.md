@@ -994,8 +994,9 @@ graphify's AI semantic pass and the kernel-enforced sandbox are **M4.5a-3**.
   answer with the value being saved laid over it, instead of keeping a second copy of the truth.
 - **Checks:** router 592 pytest + ruff clean; hostprobe 114 unittest; portal tsc, eslint, vitest 119, Playwright
   **520 passed, none failing** (new `m45a2.spec`, 7 tests, 4 clean runs in a row), console guard 16,
-  JS ≤ 187.1 KB per route, `test:bundle`, `docs:check`; 19 visual baselines regenerated (the fixture clock, the
-  new switch, the new agent card); `VERSION` 0.11.0. No demo re-record.
+  JS ≤ 187.1 KB per route, `test:bundle`, `docs:check`; Lighthouse 3 runs each on `/settings/projects` and
+  `/jobs/agents` in both themes: performance 99–100, a11y and best practices 100, CLS 0; 19 visual baselines
+  regenerated (the fixture clock, the new switch, the new agent card); `VERSION` 0.11.0. No demo re-record.
 
 ## Carry-over from M4.5a-2
 
