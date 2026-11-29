@@ -33,3 +33,6 @@ edit("apps/portal/package-lock.json", /^(\s{2}"version":\s*")[^"]+(")/m, `$1${ve
 edit("apps/portal/package-lock.json", /("packages":\s*\{\s*"":\s*\{\s*"name":\s*"[^"]+",\s*"version":\s*")[^"]+(")/, `$1${version}$2`);
 edit("apps/portal/src/lib/server/fixtures.ts", /(version:\s*")\d+\.\d+\.\d+(",\s*\/\/ PROJECT_VERSION)/, `$1${version}$2`);
 edit("README.md", /(badge\/version-)\d+\.\d+\.\d+(-)/, `$1${version}$2`);
+// The badge's alt text is what a screen reader hears, so it has to move with the badge (it had been
+// left at 0.4.0 for seven releases).
+edit("README.md", /(alt="Version )\d+\.\d+\.\d+(")/, `$1${version}$2`);
