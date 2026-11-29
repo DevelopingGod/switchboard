@@ -25,7 +25,7 @@ from app.paperclip import Paperclip
 
 log = logging.getLogger("app.api.projects")
 
-# M4.5a-2 (ADR 0020): the statuses a job runs on from by itself. `needs_approval` is deliberately not
+# M4.5a-2 (ADR 0020): the statuses a job carries on from by itself. `needs_approval` is deliberately not
 # here: that job is already waiting for you, and `agent_check` refuses it at the next launch.
 WOULD_RUN = ("queued", "running", "waiting_reset")
 
