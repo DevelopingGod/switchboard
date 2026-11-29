@@ -978,7 +978,9 @@ graphify's AI semantic pass and the kernel-enforced sandbox are **M4.5a-3**.
   `ollama_chat/qwen3:4b-instruct-2507-q4_K_M`**, tagged `sb-job-21` + `switchboard-local` — no cloud deployment.
   A 4,597-entry fingerprint of the owner's agent folders shows **no file added, removed or changed**; one
   directory's mtime moved per job, chased down to Switchboard's own `opencode auth list` login check (hostprobe,
-  the owner's home, predates this milestone), not to the agent's run.
+  the owner's home, predates this milestone), not to the agent's run. Afterwards, with both jobs sitting at their
+  gates, `/projects/1/private-impact` answers `{"jobs": []}` — the live confirmation of the rule below: the switch
+  has nothing to end, and those two are refused at their next launch instead.
 - **Found while running the whole suite, and fixed:** the `m45a2` spec was ending the live jobs other specs run
   against, so it has its own fixture server now; a test matched `getByLabel("Model")` loosely and caught the new
   agent's label; one axe test scanned eight pages on a single budget and tipped over once the Agents page gained a
