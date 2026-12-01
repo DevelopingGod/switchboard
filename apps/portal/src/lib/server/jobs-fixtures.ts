@@ -95,8 +95,8 @@ function project(id: number, name: string, path: string, active = 0, jobs = 0): 
   return { id, name, path, slug: name, head_branch: "main", created_at: at(-600), active_jobs: active, jobs };
 }
 
-const CLAUDE_L3 = "Level 3 is off: it needs a sandbox, and Paperclip's fails to start on this Linux (merged /usr). A locked-down container per job is planned (ADR 0010, M7). Level 3 never runs without a sandbox.";
-const OTHER_L3 = "Level 3 is off until the per-job container sandbox lands (ADR 0010, M7).";
+const CLAUDE_L3 = "Level 3 is off: it needs a sandbox, and Paperclip's fails to start on this Linux (merged /usr). A locked-down container per job is planned for v1.1 (ADR 0010). Level 3 never runs without a sandbox.";
+const OTHER_L3 = "Level 3 is off until the per-job container sandbox lands in v1.1 (ADR 0010).";
 
 function agent(id: string, label: string, over: Partial<AgentRow> = {}): AgentRow {
   return {

@@ -1,6 +1,8 @@
 # 0010. Autonomy level 3 runs in a locked-down container per job (M7); off until then
 
-Status: accepted (2026-11-20). Implementation carried over to M7.
+Status: accepted (2026-11-20). Implementation carried over to M7, then **moved to v1.1** on 2026-11-29 (roadmap
+reset: v1.0 ships in December without level 3). Level 3 stays off, with its reason, until then. The M4.5a-3 sandbox
+is a different thing: it locks down one local agent's network and filesystem at levels 0–2, not level 3.
 
 ## Context
 Level 3 ("Full auto", SPEC §7.3) lets an agent run end to end and only shows you the result. SPEC §7.3 and §13 say it

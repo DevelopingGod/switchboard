@@ -25,19 +25,20 @@
 | M4.5 Workflow packs | Split into M4.5a + M4.5a-2 + M4.5b | — | Opus 5.5, high | Foundation first (store, installer, per-job setup, OpenSpec, graphify), then private projects, then phase routing and the rest |
 | M4.5a Workflow packs foundation | ✅ Done (PR in review) | m45a | Opus 5.5 | Registry + locks, pack store (read-only, re-hashed before use), installer via hostprobe, per-project pack settings, worktree-only setup, OpenSpec propose → apply → archive as one job, graphify auto-pack with holdout, cached tokens, export warning; ADRs 0018/0019; see M4.5a outcome |
 | M4.5a-2 Private projects + local agent | ✅ Done (PR in review) | m45a2 | Opus 5, high | Private project switch enforced in the router before every run, `opencode-local` (probed, capped, state in the worktree), a context window for every local alias, three carry-overs fixed at the cause; ADRs 0020/0021; see M4.5a-2 outcome |
-| M4.5a-3 graphify's AI pass + the enforced sandbox | ⏳ | — | — | graphify's semantic pass through Switchboard (local alias only when private, chunk cap from the alias's context), and the kernel-enforced LiteLLM-only sandbox; split from M4.5a-2 on 2026-11-27 |
-| M4.5b Workflow packs: routing and UI | ⏳ | — | — | Phase routing (`pack_routes`), composer chips, artifacts view, project presets, gstack, community index fetch; **the diff review shows the tests Switchboard ran, not the agent's claim** (added 2026-11-29) |
-| M5 Studio | ⏳ | — | Sonnet 5.5, medium | |
-| M5.5 Content Studio | ⏳ | — | Sonnet 5.5, medium | |
+| M4.5a-3 Enforced sandbox for `opencode-local` | ⏳ | m45a3 | Opus 5.5 | Kernel-enforced LiteLLM-only sandbox (network and filesystem) for `opencode-local`, and the OpenCode npm question closed; spike-gated (2026-11-29): if the OpenCode stall isn't found in half a day, no sandbox ships. graphify's AI pass moved to v1.1 |
+| M4.5b Workflow packs: routing and UI | ⏳ | — | — | Phase routing (`pack_routes`), proposal cards (artifacts view), composer chips, project presets; **the diff review shows the tests Switchboard ran, not the agent's claim** (added 2026-11-29). gstack and the extra packs moved to v1.1 |
+| M5 Studio | ⏳ | — | — | Images local and cloud, video through a paid opt-in, honest labels |
+| M5.5 Content Studio | ⏳ | — | — | Drafts, voice profiles, media pairing, export; no auto-posting |
 | M6 Metrics | ✅ Merged | m6 / #14 | Opus 5.5 | One costs table deduped by LiteLLM call id, 15-minute rollups via triggers, `/metrics` Simple + Pro, honest net savings with Subscriptions, SVG charts (ADR 0011), CSV export, Agents No cap; see M6 outcome |
 | M6.5 Subscription windows | ✅ Merged | m65 / #15 | Opus 5.5 | Usage windows per subscription CLI (reported or labelled estimate), jobs that wait for resets and resume, named accounts (never rotated; ADR 0013), opt-in paid overflow through per-run LiteLLM keys (ADR 0015), custom Metrics range, rollup health; see M6.5 outcome |
 | M2.5 Attachments + Activity log | ✅ Merged | m25 / #16 | Opus 5.5 | Files and images in chat (attach, drag, paste), safe storage and extraction, vision/long-document routing, private stays local, attachments in jobs, Metrics → Activity; see the pre-launch roadmap |
-| M6.7 Local compute optimizer | ⏳ | — | — | Multi-GPU (NVIDIA + AMD iGPU), GPU/RAM split, fit advisor, tuning |
 | M6.8 Providers: custom providers + presets | ⏳ | — | — | Connections → Add custom provider (OpenAI-compatible, local servers), presets, YAML export/import |
-| M6.9 Quiet beta | ⏳ | — | — | 5–10 users before launch |
-| M7 Packaging | ⏳ | — | Sonnet 5.5, low–medium | |
+| M7a Install hardening + v1.0.0 | ⏳ | — | — | Install hardening on Windows/WSL and Linux, portal login, provider re-verification, `v1.0.0`, 3–5 testers (absorbs the old M6.9 quiet beta) |
+| M7b Launch materials | ⏳ | — | — | Landing page, promo video, demo re-record, README |
 
 **MVP target:** M0 + M0.5 + M1 + M2 + basic cost view. Use daily, publish early. M4.5 and M5.5 are cuttable.
+
+**v1.0 ships in December 2026** (roadmap reset 2026-11-29): M4.5a-3 → M4.5b → M5 → M5.5 → M6.8 → M7a → M7b. What moved out is in the [v1.1 list](#v11-list).
 
 ## Environment (as of M0)
 
@@ -715,6 +716,8 @@ Ideas and later milestones, not scheduled. Additions only.
 
 ## Pre-launch roadmap (set 2026-11-22)
 
+> **Superseded on 2026-11-29** by "Pre-launch roadmap (reset 2026-11-29)" below; kept as history.
+
 This is the order to launch. There is no "post-launch" bucket: a new idea goes to the **v1.1 list** below. The status
 table above and the README roadmap follow this order.
 
@@ -740,11 +743,53 @@ table above and the README roadmap follow this order.
    sandbox (ADR 0010); `v1.0.0`; landing page; a < 60 s Motion Canvas promo video (the switchboard-in-your-house
    analogy); demo re-record.
 
+## Pre-launch roadmap (reset 2026-11-29)
+
+**v1.0 ships in December 2026.** This order replaces the one above; the status table, SPEC §11 and the README
+roadmap follow it. Anything that moved out is in the v1.1 list below, with its verified notes.
+
+1. **M4.5a-3 Enforced sandbox for `opencode-local`:** a kernel-enforced LiteLLM-only sandbox (network and
+   filesystem) and the OpenCode npm question closed. Spike-gated: half a day to find why a sandboxed OpenCode run
+   stalled; if it is not found, no sandbox ships and it moves to v1.1.
+2. **M4.5b Workflow packs: routing and UI:** phase routing (`pack_routes`), proposal cards (artifacts view),
+   composer chips, project presets, and the diff review showing the tests Switchboard ran, not the agent's claim.
+3. **M5 Studio:** images local and cloud, video through a paid opt-in, honest labels.
+4. **M5.5 Content Studio** (SPEC §8d), with no auto-posting.
+5. **M6.8 Providers: custom providers + presets** (as described in the roadmap above).
+6. **M7a Install hardening + v1.0.0:** install hardening on Windows/WSL and Linux, portal login, re-verification of
+   every provider, CLI and free limit, `v1.0.0`, 3–5 testers (this absorbs the old M6.9 quiet beta).
+7. **M7b Launch materials:** landing page, promo video, demo re-record, README.
+
 ## v1.1 list
 
 Ideas that arrive after this roadmap was set. Additions only; nothing here is scheduled before launch.
 
-- (empty)
+- **graphify's AI semantic pass** (moved from M4.5a-3 on 2026-11-29). Verified against graphify 0.9.115 so it
+  doesn't need re-deriving:
+  - The pass is `graphify extract <path> --backend openai --model M --token-budget N --max-concurrency 1
+    --api-timeout S`, configured by `OPENAI_BASE_URL`, `OPENAI_MODEL` and `OPENAI_API_KEY` (`graphify/llm.py`). It
+    must point at LiteLLM through a per-run key (ADR 0015) limited to one alias.
+  - The `openai` SDK is an **extra**: it is in neither the pack venv nor any of the 16 lock targets
+    (cp311–cp314 × manylinux x86_64/aarch64 × macOS arm64/x86_64). Lock `openai` only, **no tiktoken**. The
+    registry's `pypi:` source accepts no `[extras]`, so the lock needs a way to name extra requirements.
+  - Without tiktoken, graphify estimates a file's tokens as `st_size // 4`, which can undercount ~3× on dense
+    files. So **chunk cap = min(config, alias context × `context_margin` 0.35)**, never a guess: local aliases from
+    `local_profile.Profile.ctx_for(alias)` (`local-agent` 32,768 on `small` → about 11,468), cloud aliases from
+    `model_catalog.context`. Pass `--max-concurrency 1` for local models.
+  - `GRAPHIFY_MAX_RETRY_DEPTH` bounds worst-case spend (0 = one call per chunk, no bisection). graphify prints
+    `semantic extraction is incomplete: N dispatched file(s) produced no nodes` and arms a shrink guard when
+    chunks come back truncated or empty: that line is the live test's pass/fail signal.
+  - It needs network to LiteLLM only: today every pack `prepare` step runs under `unshare --map-current-user --net`
+    (no network at all), so it depends on the sandbox relay.
+  - **Decisions already taken:** the default alias for a non-private project is `smart-free`, set in
+    `config/packs.yaml`; a private project uses the local alias only. Extraction only: keep `--no-label`, since
+    community naming is a second LLM step. Turning the pass on starts a new graphify measuring round (ADR 0019).
+- **gstack and the extra packs** (gstack, Spec Kit, Superpowers, BMAD, the community index), moved from M4.5b.
+- **M6.7 Local compute optimizer** (multi-GPU including an AMD iGPU, the GPU/RAM split, a fit advisor, tuning; see
+  Future).
+- **Autonomy level 3 and the per-job Docker sandbox** (ADR 0010), moved from M7. Level 3 stays off, with its
+  reason, until then.
+- **Mac support**: M7a covers Windows/WSL and Linux only.
 
 ## M2.5 outcome
 

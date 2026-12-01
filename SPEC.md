@@ -330,8 +330,8 @@ never into the user's global npm/pip or agent folders; per-project files are wri
 by the pack's setup, through wrappers that keep the tool's own state in the worktree's git-ignored `.switchboard/`.
 Files the setup wrote are never committed; the pack's artifacts (`openspec/`) are; anything else it changed is shown
 as an unticked item in the diff review. graphify (PyPI `graphifyy`) is the first automatic pack (§8a below and ADR
-0019). Not yet: phase routing, composer chips, the artifacts view, presets, gstack and the community index (M4.5b);
-private projects and `opencode-local` (M4.5a-2); graphify's AI pass (M4.5a-3).
+0019). Not yet: phase routing, composer chips, the artifacts view, presets (M4.5b); gstack and the community index (v1.1);
+private projects and `opencode-local` (M4.5a-2); graphify's AI pass (moved to v1.1 on 2026-11-29).
 
 Installer service rules:
 1. Runs install commands in a **sandboxed job** inside WSL with live log streaming to the UI; never as root (M4.5a: never, no approval path; downloads only the lock's URLs, then installs offline).
@@ -552,21 +552,24 @@ Paperclip runs from its own install (not vendored). Ollama runs on Windows.
 | M4.5 | Workflow packs (§8a): library, project presets, composer chips, phase routing, artifacts view | OpenSpec propose (free model) → apply (Claude Code) → gstack review (Codex) runs on a sample repo with each phase logged |
 | M4.5a | Workflow packs foundation (§8a, ADRs 0018/0019): registry + locks, pack store and installer via hostprobe, per-project pack settings, setup in the job's worktree only (never committed silently), OpenSpec propose → apply → archive in one job, graphify auto-pack (AST pass) with a holdout, Data export warning | OpenSpec and graphify installed from the UI and used by one job each in the playground; nothing written to `~/.claude`/`~/.codex`/`~/.agents` or global npm/pip; no pack file committed |
 | M4.5a-2 | Private projects (everything local, including the agent), `opencode-local`, a context window for every local alias, three carry-over fixes | A project marked private refuses every cloud agent and paid overflow, at create and before every run, with a plain reason; `opencode-local` runs a job on the local model with a per-run key limited to one local alias and its state inside the worktree; the UI says plainly that a small local model is a weak agent and the profile caps its autonomy; `jobs-board` baselines no longer drift with the calendar |
-| M4.5a-3 | graphify's AI semantic pass routed through Switchboard, and the kernel-enforced LiteLLM-only sandbox | A semantic pass on a non-private project records its cost under the job; on a private one it uses the local alias only; the tool can reach LiteLLM and nothing else, proven inside the sandbox |
-| M4.5b | Phase routing, composer chips, artifacts view, project presets, gstack, community index | The M4.5 row's check |
-| M5 | Studio (image + video) | Image via free route or xAI; video via xAI with cost confirm; costs logged |
-| M5.5 | Content Studio (§8d): templates, voice profiles, drafts library, media pairing, export | A LinkedIn post + matching image created, versioned, exported; cost shown under "content" in Metrics |
+| M4.5a-3 | Kernel-enforced LiteLLM-only sandbox for `opencode-local` (network **and** filesystem: no other address, no DNS, no host sockets, no Windows interop, read-only outside the worktree), and the OpenCode npm question closed. Spike-gated: if the stall a sandboxed OpenCode run hit is not found in half a day, no sandbox ships (v1.1). graphify's AI semantic pass moved to v1.1 (2026-11-29) | An `opencode-local` job on a private project runs to a committed diff inside the sandbox; from inside, LiteLLM works and every escape fails (a public IP, Ollama, DNS, `docker.sock`, `systemd-run --user`, a Windows `.exe`, writing outside the worktree, another run's relay); uid unchanged, CapEff 0, relay cleaned up on every outcome; where user namespaces are off, the UI says so plainly |
+| M4.5b | Phase routing, proposal cards (artifacts view), composer chips, project presets, and the diff review showing the tests Switchboard ran (not the agent's claim). gstack, Spec Kit, Superpowers, BMAD and the community index moved to v1.1 | An OpenSpec flow runs each phase on its routed agent or model with each phase logged; the diff review shows Switchboard's own test run |
+| M5 | Studio (image + video): images local and cloud, video through a paid opt-in | Image via a local model or a cloud route; video only after a paid opt-in with a cost confirm; costs logged |
+| M5.5 | Content Studio (§8d): templates, voice profiles, drafts library, media pairing, export; no auto-posting | A LinkedIn post + matching image created, versioned, exported; cost shown under "content" in Metrics; nothing is ever posted for you |
 | M6 | Metrics dashboard | All three cost sources merged (deduped, demo excluded); breakdowns by provider/model/agent/rule/intent/project; quota burn-down; budgets with forecast; honest net savings; CSV export |
 | M6.5 | Subscription windows: usage-window awareness per subscription CLI, jobs that wait for a reset and resume, named accounts per provider (never rotated), opt-in paid overflow | Windows shown (reported or labelled estimate) on Agents, Status and Metrics; a limit-hit job resumes after the reset and survives restarts; no automatic switch between accounts (test); overflow off by default, confirmed "Paid" before running |
 | M2.5 | Attachments + Activity log: files and images in chat (button, drag-and-drop, paste), storage outside the repo, extraction with the secret scan, vision/long-document routing, private attachments stay local, attachments in jobs; Metrics → Activity (before M7) | An image, a PDF and a code file are attached, routed ("needs vision" / "long document" / code rule) and answered; a private image never leaves the machine (test); a job gets its attachments in a git-ignored folder and never commits them; Activity lists every request with filters, search and a safe CSV; axe, Lighthouse ≥ 90, JS ≤ 200 KB per route |
-| M6.7 | Local compute optimizer: multi-GPU (NVIDIA + AMD iGPU), GPU/RAM split per loaded model, fit advisor, tuning | Defined when planned |
+| M6.7 | Local compute optimizer: multi-GPU (NVIDIA + AMD iGPU), GPU/RAM split per loaded model, fit advisor, tuning | **Moved to v1.1** (2026-11-29) |
 | M6.8 | Providers: Connections → Add custom provider (OpenAI-compatible incl. local servers, advanced LiteLLM types, declared-not-verified privacy, test, YAML preset export/import, DB overlay; https or http-local only, metadata IPs blocked, LAN only when marked local, never private unless local); Cloudflare / NVIDIA / Ollama Cloud / Antigravity presets | Defined when planned |
-| M6.9 | Quiet beta with 5–10 users | Defined when planned |
+| M6.9 | Quiet beta with 5–10 users | **Folded into M7a** (3–5 testers, 2026-11-29) |
 | M7 | OSS packaging | One-command setup on a fresh Windows+WSL machine; README with screenshots; MIT; CI lint/tests |
+| M7a | Install hardening (Windows/WSL + Linux), portal login, re-verification of every provider, CLI and free limit, `v1.0.0`, 3–5 testers. Mac support and autonomy level 3 (ADR 0010) moved to v1.1 | One-command setup on a fresh Windows+WSL machine and on Linux; the portal needs a login; every provider and limit re-checked; 3–5 testers' installs work |
+| M7b | Launch materials: landing page, promo video, demo re-record, README | A GitHub Pages site, a < 60 s promo video, the demo re-recorded, the README true on launch day |
 
-Pre-launch order (set 2026-11-22): M6.5 → M2.5 → M4.5 → M5.5 → M5 → M6.7 → M6.8 → M6.9 → M7 (launch: re-verify
-every provider, CLI and limit; Mac/Linux install; portal login; Docker level-3 sandbox; v1.0.0; landing page; a < 60 s
-promo video; demo re-record). There is no post-launch milestone; new ideas go to the v1.1 list in docs/PROGRESS.md.
+Pre-launch order (reset 2026-11-29; v1.0 ships in December 2026): M4.5a-3 → M4.5b → M5 → M5.5 → M6.8 → M7a → M7b.
+Moved to v1.1: graphify's AI semantic pass, gstack and the extra packs, M6.7, autonomy level 3 and its Docker sandbox
+(ADR 0010), Mac support. (The 2026-11-22 order was M6.5 → M2.5 → M4.5 → M5.5 → M5 → M6.7 → M6.8 → M6.9 → M7.) There is
+no post-launch milestone; new ideas go to the v1.1 list in docs/PROGRESS.md.
 
 ## 12. Verify before implementing (do not assume)
 
