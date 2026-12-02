@@ -25,7 +25,7 @@
 | M4.5 Workflow packs | Split into M4.5a + M4.5a-2 + M4.5b | — | Opus 5.5, high | Foundation first (store, installer, per-job setup, OpenSpec, graphify), then private projects, then phase routing and the rest |
 | M4.5a Workflow packs foundation | ✅ Done (PR in review) | m45a | Opus 5.5 | Registry + locks, pack store (read-only, re-hashed before use), installer via hostprobe, per-project pack settings, worktree-only setup, OpenSpec propose → apply → archive as one job, graphify auto-pack with holdout, cached tokens, export warning; ADRs 0018/0019; see M4.5a outcome |
 | M4.5a-2 Private projects + local agent | ✅ Done (PR in review) | m45a2 | Opus 5, high | Private project switch enforced in the router before every run, `opencode-local` (probed, capped, state in the worktree), a context window for every local alias, three carry-overs fixed at the cause; ADRs 0020/0021; see M4.5a-2 outcome |
-| M4.5a-3 Enforced sandbox for `opencode-local` | ⏳ | m45a3 | Opus 5.5 | Kernel-enforced LiteLLM-only sandbox (network and filesystem) for `opencode-local`, and the OpenCode npm question closed; spike-gated (2026-11-29): if the OpenCode stall isn't found in half a day, no sandbox ships. graphify's AI pass moved to v1.1 |
+| M4.5a-3 Enforced sandbox for `opencode-local` | ✅ Done (PR in review) | m45a3 | Opus 5.5 | Spike gate passed (the stall was ripgrep; OpenCode does fetch from npm). Kernel-enforced sandbox: namespaces, a read-only filesystem with host sockets and Windows drives hidden, a relay that passes only model calls signed with the run's key; ripgrep as a hash-locked tool pack; self-test, Status row, doctor lines; live proof 6 of 6 escapes blocked; ADR 0022, ADR 0021 corrected; see M4.5a-3 outcome |
 | M4.5b Workflow packs: routing and UI | ⏳ | — | — | Phase routing (`pack_routes`), proposal cards (artifacts view), composer chips, project presets; **the diff review shows the tests Switchboard ran, not the agent's claim** (added 2026-11-29). gstack and the extra packs moved to v1.1 |
 | M5 Studio | ⏳ | — | — | Images local and cloud, video through a paid opt-in, honest labels |
 | M5.5 Content Studio | ⏳ | — | — | Drafts, voice profiles, media pairing, export; no auto-posting |
@@ -1079,3 +1079,92 @@ graphify's AI semantic pass and the kernel-enforced sandbox are **M4.5a-3**.
 - **Jobs 21 and 22** in `~/switchboard-playground`, both waiting for you on `opencode-local` (worktrees kept per the
   retention setting). The playground's Private switch was turned on for the proof and **turned back off**.
 - `~/.switchboard/overflow/` is empty again; no `sb-` key is left in LiteLLM.
+
+## M4.5a-3 outcome
+
+Branch `m45a3`, v0.12.0. Guide: [docs/m45a3.md](m45a3.md). Decisions: [ADR 0022](adr/0022-litellm-only-sandbox.md)
+(new); [ADR 0021](adr/0021-opencode-local-per-run-key.md) corrected (the npm fetch is real); ADR 0010 gained a status
+note (level 3 → v1.1). graphify's AI pass moved to v1.1 (commit 0, with the roadmap reset: v1.0 in December).
+
+- **The spike gate passed in about 40 minutes** (half a day allowed). M4.5a-2's nine-minute stall was OpenCode
+  without ripgrep: every `glob` failed inside the sandbox and the small model gave up or looped. With `rg` on
+  `PATH` a sandboxed run finished correctly (s3, 493 s).
+- **The npm question is closed the other way.** OpenCode installs `@opencode-ai/plugin` from npm on every run,
+  whatever its flags say (M4.5a-2's jobs 21 and 22 left 64 MB of packages, a 111 MB npm cache and a downloaded
+  `rg`). It skips the install only when its config folder is read-only. So the fix is one read-only folder and one
+  hash-locked binary, not a prepared home, and both apply with or without the sandbox.
+- **The sandbox** (`services/hostprobe/sandbox.py`, stdlib, `ctypes` syscalls):
+  - user, network, mount and PID namespaces;
+  - a fresh read-only `/` with `/run`, `/tmp`, `/mnt/wsl`, the Windows drives and every host socket hidden;
+  - a fresh `/proc` and a minimal `/dev`, then `pivot_root`;
+  - the agent in a nested namespace as your uid with no capabilities.
+
+  **Escapes: 15 of 19 outside, 0 of 19 inside.** The build found two more, `kill()` of your processes and
+  `/dev/pts` writes, both closed.
+- **The relay passes only model calls.** The host side parses each request and allows four paths. It strips every
+  credential header and signs each request with the run's key, because the agent can read `deploy/.env`.
+- **ripgrep is a tool pack**: kind `binary`, a pinned GitHub release with the archive's and the program's sha256,
+  installed through Connections → Workflow packs, and re-hashed before every run. `scripts/pack-lock.py` handles
+  `github:` sources.
+- **Detected, never assumed:**
+  - the self-test runs the real mechanism in about 0.7 s and is served in `/hw`;
+  - "off" says so in the UI and on Status;
+  - a launch that fails after the self-test passed is exit 125, never an unlocked run.
+- **UI**: a lock-down line on the fleet card, the hire dialog and the New-job preview; a Status row; "needs the
+  ripgrep tool pack" with a link; tool packs show "Used by". `scripts/doctor.sh` gains two lines.
+- **Live proof** (playground, private, three `opencode-local` jobs):
+  - the agent's own `python3 -m unittest` probe found **6 of 6 ways out blocked inside, against 4 open outside**,
+    including LiteLLM's admin API refused (403) and logged;
+  - job 26 committed a correct diff, but skipped the test method it claimed to add;
+  - spend log: only `ollama_chat/qwen3:4b…` calls, tagged per job;
+  - home fingerprint (4,605 entries) unchanged; no npm, no download.
+
+  The first job failed at once because Paperclip starts the launcher with the agent's `HOME`. Fixed (the account's
+  home comes from the password database), with a regression test.
+- **Checks**:
+  - router: pytest (affected 102 + full suite), ruff;
+  - hostprobe: 139 unittest, ruff;
+  - portal: tsc, eslint, vitest 119, the affected Playwright specs, 6 visual baselines (agents, connections,
+    status × 2 themes; repeat-each 5 clean), console guard, bundle secrets;
+  - JS budget: every route ≤ 193.4 KB;
+  - Lighthouse, 3 runs × 2 themes on /connections, /status and /jobs/agents: perf 98–100, a11y 100,
+    best-practices 100, CLS 0;
+  - `doctor.sh` green, `docs:check`.
+
+## Carry-over from M4.5a-3
+
+- **The model, not the sandbox, is what fails now.** Job 25 broke `add()` and said "All tests pass", and job 26
+  skipped a test it said it added. That is the M4.5b item already listed: the diff review shows the tests
+  Switchboard ran, not the agent's claim.
+- **Known limits of the sandbox** (ADR 0022):
+  - the agent can read your files;
+  - it runs as your uid, and its supplementary groups stay;
+  - a unix socket created after the run starts, outside the covered folders, is reachable;
+  - git writes into the main repository's `.git` fail inside the run.
+
+  None needs a change now. Each is stated where the lock-down is described.
+- **The self-test runs in hostprobe's systemd unit, jobs in Paperclip's.** Both pass here. On a machine where only
+  hostprobe's passes, runs fail with exit 125 rather than run unlocked, which is safe but confusing. Worth a
+  per-run "first launch failed" hint if a tester hits it (M7a).
+- **graphify's AI pass (v1.1) can now use the relay.** Pack `prepare` steps still run with no network at all
+  (`unshare --map-current-user --net`). The launcher's `--sandbox litellm-only` is the way to give them LiteLLM
+  and nothing else.
+- **ripgrep is locked for Linux x86_64 and aarch64 only.** Mac support is v1.1 and would add the two Darwin assets
+  to `packs/ripgrep/pack.yaml` (`scripts/pack-lock.py ripgrep`).
+- **The playground gained `test_probe_sandbox.py`** (reports, never fails). It is the quickest live check of the
+  sandbox: any job on any agent that runs the tests prints the six probes.
+- Still open from earlier: see "Carry-over from M4.5a-2" (private chat → job, `OLLAMA_KV_CACHE_TYPE`, unmeasured
+  `agent` models on bigger profiles).
+
+### Changes on your machine (outside the repo), M4.5a-3
+
+- **`~/.switchboard/packs/ripgrep/15.1.0/`** (read-only, `rg` 5.4 MB, hash `ebeaf56f…`), installed through the
+  library. Remove it in Connections → Workflow packs.
+- **`~/.switchboard/sandbox/`** (0700): one socket per running sandboxed job, removed when the run ends (a launcher
+  killed with SIGKILL leaves one, cleared at the next start). Empty now.
+- **hostprobe restarted** (it serves the self-test in `/hw`); **router image rebuilt** and the container restarted.
+- **`~/switchboard-playground`**: commit `d27cc15` adds `test_probe_sandbox.py` on `main`; jobs 24 and 25
+  rejected, job 26 committed on `switchboard/job-26` (`e1111ad`), its worktree kept per the retention setting. The
+  Private switch was turned on for the proof and **turned back off**.
+- The spike's `~/.cache/switchboard-m45a3-spike` and its LiteLLM key `sb-spike-m45a3` were removed; no `sb-` key
+  is left in LiteLLM.

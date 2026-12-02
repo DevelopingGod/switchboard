@@ -199,6 +199,13 @@ folder. Small local models are weak agents and Switchboard says so: the model is
 the agent is offered, and on a small GPU its autonomy is capped so you approve a plan and a diff before anything is
 committed.
 
+Its jobs are also **locked down by the kernel** where Linux allows it (unprivileged user namespaces): the only thing
+a job can reach is your model gateway, and only for model calls signed with that run's key. It can't reach any other
+address, do DNS lookups, use Docker or other programs' sockets, or run Windows programs, and only the job's copy of
+the project is writable. It can still *read* your files; they just can't leave the machine. Its file search
+(ripgrep) is a hash-locked tool pack you install once, so jobs download nothing. Status and `scripts/doctor.sh` say
+whether the lock-down is on, and why not if it isn't.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/shot-job-run-dusk.webp">
@@ -388,7 +395,8 @@ Day and Dusk themes, and local-model profiles matched to your GPU.
   Switchboard never extracts a login and hands it to another tool, because that risks your account.
 - **Agents are fenced in.** Jobs run only in folders you add to the Projects allowlist (never the Switchboard repo
   itself), in their own git worktree on a new branch, never on your checked-out branch. Nothing is pushed: each agent's
-  permissions, a sandbox without network (Codex) and a git setting in its environment all block it. Agents get no
+  permissions, a sandbox without network (Codex, and the local agent's kernel lock-down) and a git setting in its
+  environment all block it. Agents get no
   Switchboard keys, no SSH agent and no GitHub login, and every job has a budget, a turn cap and time limits.
   Switchboard and Paperclip never copy, read, move or write a CLI's login files.
 - **Never `sudo`.** Installers are pinned, downloaded to a file, hashed and shown to you before they run.
@@ -436,7 +444,7 @@ through a gateway (see [Privacy](#privacy-and-security)); that is a decision abo
 | ✅ | **M2.5** Attachments and Activity log | Attach files and images in chat (button, drag-and-drop, paste); private attachments stay on your machine; attachments in jobs; a searchable list of every request |
 | ✅ | **M4.5a** Workflow packs foundation | Install spec and review workflows on demand, from the UI: pinned and hashed, set up only inside a job's copy of the project, never committed without your say. OpenSpec runs propose → apply → archive in one job; graphify builds a local code graph for agent jobs on large projects and turns itself off where it doesn't save tokens |
 | ✅ | **M4.5a-2** Private projects and a local agent | Mark a project private and every step stays on your machine: cloud agents and paid models are refused by the router, not just hidden. `opencode-local` runs jobs on your own GPU, with its model checked for real tool calls and its autonomy capped to what a small model can be trusted with |
-| 🔜 | **M4.5a-3** A locked-down local agent | Jobs on your own GPU can reach your model gateway and nothing else: no other network address, no other program's sockets, and no writes outside the job's copy of the project, enforced by the kernel |
+| ✅ | **M4.5a-3** A locked-down local agent | Jobs on your own GPU can reach your model gateway and nothing else: no other network address, no other program's sockets, and no writes outside the job's copy of the project, enforced by the kernel |
 | 🔜 | **M4.5b** Workflow packs: routing and UI | A different agent or model per workflow phase, command chips in the composer, proposal cards, project presets, and a diff review that shows the tests Switchboard ran |
 | 🔜 | **M5** Studio | Image generation on your GPU or in the cloud, video as a paid opt-in, cost confirmation and honest labels |
 | 🔜 | **M5.5** Content Studio | Drafts, voice profiles, media pairing, export; it never posts for you |

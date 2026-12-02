@@ -415,6 +415,23 @@ begin "Router -> hostprobe"
 [[ $(http -f "$ROUTER/health" 2>/dev/null | json 'd["hostprobe"]') == ok ]] \
   && green "Router -> hostprobe" ok || red "Router -> hostprobe" "router cannot reach host.docker.internal:${HOSTPROBE_PORT:-8101}"
 
+# M4.5a-3 (ADR 0022): the local agent's lock-down. The launcher's own self-test runs the real mechanism once
+# (namespaces, read-only files, a relayed request); off is a warning, not an error: jobs still run, unlocked.
+begin "Local agent lock-down"
+sb=$(run 20 python3 -I "$ROOT/services/hostprobe/sandbox.py" self-test 2>/dev/null)
+sb_state=$(echo "$sb" | json '"on" if d.get("available") else "off: " + str(d.get("reason"))')
+case "$sb_state" in
+  on) green "Local agent lock-down" "on: its jobs reach only LiteLLM, and only their worktree is writable" ;;
+  off:*) yellow "Local agent lock-down" "${sb_state} (TROUBLESHOOTING: The local agent isn't locked down)" ;;
+  *) yellow "Local agent lock-down" "the self-test gave no answer$(why_failed)" ;;
+esac
+begin "Local agent tools"
+rg=$(run "$T_CMD" python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import packs; v = packs.verify("ripgrep"); print("ok " + str(v["version"]) if v["ok"] else v["problem"])' "$ROOT/services/hostprobe" 2>/dev/null)
+case "$rg" in
+  ok*) green "Local agent tools" "ripgrep ${rg#ok } (hash-checked)" ;;
+  *) yellow "Local agent tools" "${rg:-ripgrep could not be checked} — the local agent needs it: install it in Connections → Workflow packs" ;;
+esac
+
 section "Agent CLIs in WSL (detected by hostprobe)"
 begin "Agent CLIs"
 clis=$(http "$T_PROBE" -f "$ROUTER/connections/cli" 2>/dev/null)

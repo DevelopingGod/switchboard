@@ -175,3 +175,32 @@ and hostprobe can both read and write it.
 - **Removing a pack by hand**: its folders are read-only on purpose; use Remove in Connections → Workflow packs, or
   `chmod -R u+w ~/.switchboard/packs/<id> && rm -rf ~/.switchboard/packs/<id>`.
 
+## The local agent isn't locked down
+
+Status says **"Local agent lock-down: Not available on this machine (…)"**, the agent card says "Not locked down on
+this machine", and `scripts/doctor.sh` shows a yellow "Local agent lock-down" line. The local agent
+(`opencode-local`) still runs, but with your normal network. Only OpenCode's own permissions and the run's key
+(the local model only) limit it then ([ADR 0022](adr/0022-litellm-only-sandbox.md)).
+
+The lock-down needs **unprivileged user namespaces**. The reason in brackets is the launcher's own words. Check it
+yourself with `python3 -I services/hostprobe/sandbox.py self-test`, which prints `available`, `reason` and each
+check. Common causes:
+
+| Reason | Cause | Fix (yours to run; Switchboard never uses sudo) |
+|---|---|---|
+| `user namespaces are off or restricted … (Operation not permitted)` on Ubuntu 23.10+ / 24.04 (not WSL) | AppArmor restricts unprivileged user namespaces: `sysctl kernel.apparmor_restrict_unprivileged_userns` is `1` | Either set it to `0` (`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, and in `/etc/sysctl.d/` to keep it), or add an AppArmor profile that allows `userns` for `/usr/bin/python3*` |
+| `… (No space left on device)` | `sysctl user.max_user_namespaces` is `0` | `sudo sysctl -w user.max_user_namespaces=15000` (and in `/etc/sysctl.d/`) |
+| `… (Operation not permitted)` on Debian 10 or older kernels | `sysctl kernel.unprivileged_userns_clone` is `0` | `sudo sysctl -w kernel.unprivileged_userns_clone=1` |
+| Inside a container or a restricted VM | the outer sandbox forbids nested namespaces | run Switchboard on the host instead |
+
+Then restart hostprobe so it checks again at once (it keeps the result for 5 minutes):
+`systemctl --user restart switchboard-hostprobe`, and reload the Status page.
+
+Two related messages:
+
+- **A job fails with "couldn't start the run: …" and exit code 125**: the lock-down was available at the check but
+  couldn't be set up for this run. Nothing ran, and Switchboard never falls back to an unlocked run on its own.
+  The reason follows the colon. Run again; if it repeats, run the self-test above.
+- **"OpenCode (local model) needs the ripgrep tool pack"**: OpenCode's file search runs ripgrep, and inside the
+  lock-down it can't download it. Install ripgrep in Connections → Workflow packs (hash-locked: a 2 MB download, one 5 MB program).
+
