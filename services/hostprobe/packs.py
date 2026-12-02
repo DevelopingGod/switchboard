@@ -21,6 +21,7 @@ import hashlib
 import io
 import json
 import os
+import pwd
 import re
 import secrets
 import shlex
@@ -36,7 +37,17 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
-HOME = Path.home()
+
+def account_home() -> Path:
+    """This account's home from the password database, not $HOME: the sandbox launcher is started with the
+    agent's own HOME (the worktree's .switchboard/home), and the store must not move with it."""
+    try:
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:  # no passwd entry (some containers)
+        return Path.home()
+
+
+HOME = account_home()
 SRC_ROOT = Path(__file__).resolve().parents[2] / "packs"  # the repo's packs/ folder (locks)
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 HOST_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")

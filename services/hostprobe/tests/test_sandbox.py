@@ -10,6 +10,7 @@ import hashlib
 import http.server
 import json
 import os
+import pwd
 import signal
 import socket
 import subprocess
@@ -389,6 +390,23 @@ class ToolAndLockTests(unittest.TestCase):
         self.assertEqual(r.returncode, sandbox.EXIT_SETUP)
         self.assertIn("is not inside the worktree", r.stderr)
         self.assertFalse((self.wt / "ran").exists())
+
+    def test_the_agents_own_home_doesnt_move_the_store_or_the_socket_folder(self):
+        """Paperclip starts the launcher with the agent's HOME (the worktree's .switchboard/home). The pack
+        store and the relay socket folder are the account's, found from the password database (live job 23
+        failed with "ripgrep isn't installed" before this)."""
+        code = (
+            "import sys; sys.path.insert(0, sys.argv[1]); import packs, sandbox; "
+            "print(packs.store_root()); print(sandbox.SOCK_DIR)"
+        )
+        fake = str(self.wt / ".switchboard" / "home")
+        env = {"PATH": "/usr/bin:/bin", "HOME": fake}
+        r = subprocess.run(
+            [sys.executable, "-I", "-c", code, str(Path(LAUNCHER).parent)],
+            capture_output=True, text=True, timeout=30, check=True, env=env,
+        )  # fmt: skip
+        home = pwd.getpwuid(os.getuid()).pw_dir
+        self.assertEqual(r.stdout.split(), [f"{home}/.switchboard/packs", f"{home}/.switchboard/sandbox"])
 
 
 class SelfTestTests(unittest.TestCase):

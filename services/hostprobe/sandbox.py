@@ -40,6 +40,7 @@ import ctypes
 import json
 import os
 import platform
+import pwd
 import re
 import secrets
 import signal
@@ -54,7 +55,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ENV_FILE = HERE.parents[1] / "deploy" / ".env"
-SOCK_DIR = Path.home() / ".switchboard" / "sandbox"
+try:  # the account's home, never $HOME: Paperclip starts this with the agent's HOME (the worktree's)
+    ACCOUNT_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+except KeyError:  # no passwd entry (some containers)
+    ACCOUNT_HOME = Path.home()
+SOCK_DIR = ACCOUNT_HOME / ".switchboard" / "sandbox"
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 KEY_RE = re.compile(r"sk-[A-Za-z0-9_\-]{8,200}")
 EXIT_SETUP = 125  # the sandbox (or a tool) couldn't be set up; nothing ran
