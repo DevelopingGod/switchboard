@@ -24,6 +24,10 @@ NPM_SOURCE = re.compile(
 )
 PYPI_SOURCE = re.compile(r"pypi:([A-Za-z0-9][A-Za-z0-9._-]*)==(\d+(?:\.\d+){1,3}(?:[-+.]?[0-9A-Za-z.]+)?)")
 GIT_SOURCE = re.compile(r"git:https://[^\s]+")
+# A tool pack (M4.5a-3): one program from a GitHub release per platform (`binary:` names asset and file).
+GITHUB_SOURCE = re.compile(r"github:([A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100})@(\d+\.\d+\.\d+)")
+BINARY_TARGETS = {"linux_x86_64", "linux_aarch64"}
+ASSET = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,200}")
 REQUIRES = re.compile(r"(node|python)\s*((?:>=|<=|==|>|<)\s*[\d.]+(?:\s*,\s*(?:>=|<=|==|>|<)\s*[\d.]+)*)")
 PLACEHOLDERS = {"{tool_id}", "{tool_ids}"}
 ENV_KEY = re.compile(r"[A-Z][A-Z0-9_]{0,60}")
@@ -47,6 +51,7 @@ SPEC_FIELDS = (
     "allow",
     "cache",
     "auto",
+    "binary",
 )
 
 
@@ -81,7 +86,7 @@ class Pack:
     summary: str
     trust: str  # verified | community
     source: str
-    kind: str  # npm | pypi | git
+    kind: str  # npm | pypi | binary | git
     package: str | None
     version: str | None
     homepage: str | None = None
@@ -105,6 +110,12 @@ class Pack:
     @property
     def installable(self) -> bool:
         return self.refused is None and self.lock_problem is None
+
+    @property
+    def tool(self) -> bool:
+        """A tool pack (one program an agent needs on its PATH), not a workflow: no flows, no per-project
+        settings, nothing set up in a worktree. Agents name it under `tools:` in config/agents.yaml."""
+        return self.kind == "binary"
 
     def flow(self, flow_id: str) -> Flow | None:
         return next((f for f in self.flows if f.id == flow_id), None)
@@ -178,10 +189,12 @@ def parse(raw: Any, folder: str) -> Pack:
         kind, package, version = "npm", m.group(1), m.group(2)
     elif m := PYPI_SOURCE.fullmatch(source):
         kind, package, version = "pypi", m.group(1), m.group(2)
+    elif m := GITHUB_SOURCE.fullmatch(source):
+        kind, package, version = "binary", m.group(1), m.group(2)
     else:
         raise PackError(
-            f"{where}.source: an exact package and version: npm:<name>@<x.y.z> or pypi:<name>==<x.y.z> "
-            "(never latest, never a range)"
+            f"{where}.source: an exact package and version: npm:<name>@<x.y.z>, pypi:<name>==<x.y.z> or "
+            "github:<owner>/<repo>@<x.y.z> (never latest, never a range)"
         )
     lookalikes = _strs(raw, "lookalikes", where)
     if package and package in lookalikes:
@@ -191,7 +204,13 @@ def parse(raw: Any, folder: str) -> Pack:
         if not REQUIRES.fullmatch(r):
             raise PackError(f"{where}.requires: {r!r}: like node>=22.20 or python>=3.11.5,<3.15")
     hosts = raw.get("hosts") or {}
-    if not isinstance(hosts, dict) or not hosts or not all(isinstance(v, str) and v for v in hosts.values()):
+    if kind == "binary":
+        _binary(raw, where)
+        if hosts or raw.get("flows") or raw.get("project") or raw.get("auto"):
+            raise PackError(f"{where}: a tool pack has no hosts, flows, project setup or auto mode")
+    elif (
+        not isinstance(hosts, dict) or not hosts or not all(isinstance(v, str) and v for v in hosts.values())
+    ):
         raise PackError(f"{where}.hosts: a mapping of agent host -> the pack's own tool id is required")
     unknown = set(hosts) - HOSTS
     if unknown:
@@ -292,6 +311,27 @@ def parse(raw: Any, folder: str) -> Pack:
         note=_str(raw, "note", where, required=False, max_len=1000),
         skill_file=_skill_file(raw, where),
     )
+
+
+def _binary(raw: dict, where: str) -> None:
+    b = raw.get("binary")
+    if not isinstance(b, dict) or not b or not set(b) <= BINARY_TARGETS:
+        raise PackError(
+            f"{where}.binary: per platform ({', '.join(sorted(BINARY_TARGETS))}): asset and member"
+        )
+    for key, t in b.items():
+        if not isinstance(t, dict) or set(t) != {"asset", "member"}:
+            raise PackError(
+                f"{where}.binary.{key}: asset (the release file) and member (the program inside it)"
+            )
+        if not ASSET.fullmatch(str(t["asset"])) or not str(t["asset"]).endswith(".tar.gz"):
+            raise PackError(f"{where}.binary.{key}.asset: a release file name ending in .tar.gz")
+        m = str(t["member"])
+        if m.startswith("/") or ".." in m.split("/") or not m:
+            raise PackError(f"{where}.binary.{key}.member: a relative path inside the archive")
+    bins = raw.get("bins") or {}
+    if not isinstance(bins, dict) or len(bins) != 1:
+        raise PackError(f"{where}.bins: a tool pack has exactly one program")
 
 
 def _skill_file(raw: dict, where: str) -> str | None:

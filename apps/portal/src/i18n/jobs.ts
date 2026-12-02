@@ -210,6 +210,7 @@ export const jobsStrings = {
     busy: "Working",
     current: "Now: {title}",
     noCurrent: "No job running",
+    installTool: "Open Workflow packs",
     success: "Success",
     successRate: "{pct}% of {n}",
     noHistory: "No finished jobs yet",

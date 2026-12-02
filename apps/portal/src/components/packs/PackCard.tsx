@@ -64,6 +64,7 @@ export function PackCard({ pack, hostprobe }: { pack: PackRow; hostprobe: boolea
         )}
       </div>
       <p className="text-sm">{pack.summary}</p>
+      {pack.tool && <p className="text-[0.8125rem] text-ink-muted">{tPacks("card.toolHelp")}</p>}
       {blocked ? (
         <p className="flex items-start gap-1.5 text-sm text-ink-muted" role="note">
           <Ban aria-hidden className="mt-0.5 size-4 shrink-0" />
@@ -88,10 +89,17 @@ export function PackCard({ pack, hostprobe }: { pack: PackRow; hostprobe: boolea
             </dd>
           </div>
         )}
-        <div className="flex flex-wrap gap-x-2">
-          <dt className="text-ink-muted">{tPacks("card.hosts")}</dt>
-          <dd>{pack.hosts.map((h) => HOST_LABELS[h] ?? h).join(", ")}</dd>
-        </div>
+        {pack.tool ? (
+          <div className="flex flex-wrap gap-x-2">
+            <dt className="text-ink-muted">{tPacks("card.usedBy")}</dt>
+            <dd>{(pack.used_by ?? []).join(", ") || "—"}</dd>
+          </div>
+        ) : (
+          <div className="flex flex-wrap gap-x-2">
+            <dt className="text-ink-muted">{tPacks("card.hosts")}</dt>
+            <dd>{pack.hosts.map((h) => HOST_LABELS[h] ?? h).join(", ")}</dd>
+          </div>
+        )}
         {pack.flows.map((f) => (
           <div key={f.id} className="flex flex-wrap items-center gap-x-2">
             <dt className="inline-flex items-center gap-1 text-ink-muted">

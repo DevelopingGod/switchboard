@@ -7,9 +7,9 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/DevelopingGod/switchboard?style=flat-square&color=8b8fe8" alt="License: MIT"></a>
-  <a href="VERSION"><img src="https://img.shields.io/badge/version-0.11.0-8b8fe8?style=flat-square" alt="Version 0.11.0"></a>
+  <a href="VERSION"><img src="https://img.shields.io/badge/version-0.12.0-8b8fe8?style=flat-square" alt="Version 0.12.0"></a>
   <a href="https://github.com/DevelopingGod/switchboard/stargazers"><img src="https://img.shields.io/github/stars/DevelopingGod/switchboard?style=flat-square&color=8b8fe8" alt="GitHub stars"></a>
-  <img src="https://img.shields.io/badge/runs_on-Windows_%2B_WSL2-8b8fe8?style=flat-square" alt="Runs on Windows with WSL2 today; macOS and Linux planned">
+  <img src="https://img.shields.io/badge/runs_on-Windows_%2B_WSL2-8b8fe8?style=flat-square" alt="Runs on Windows with WSL2 today; Linux coming in M7a, macOS in v1.1">
 </p>
 
 <p align="center">
@@ -106,9 +106,9 @@ Run these in a **new** Ubuntu terminal so the Linux Node from nvm comes first on
 </details>
 
 <details>
-<summary>macOS and Linux (coming in M7)</summary>
+<summary>Linux (coming in M7a) and macOS (v1.1)</summary>
 
-One-command setup for macOS and Linux is planned for M7 (see the [roadmap](#roadmap)). The pieces are
+One-command setup for Linux is planned for M7a, and macOS for v1.1 (see the [roadmap](#roadmap)). The pieces are
 cross-platform (Docker, Node, Python), but nothing outside Windows + WSL2 has been tried, so we don't claim it.
 
 </details>
@@ -180,7 +180,7 @@ The agent works on a copy of the repo (a git worktree) on its own branch: it wri
 the copy, and you review the changes file by file. Approving commits them on `switchboard/job-<n>`. **Nothing is
 pushed**: the job page gives you the branch name and the `git` commands to review and merge it yourself. Jobs run
 through [Paperclip](https://github.com/paperclipai/paperclip); a job that waits for you longer than a day (Settings →
-Jobs) is stopped. Level 3 ("Full auto") stays off until its sandbox lands (coming in M7).
+Jobs) is stopped. Level 3 ("Full auto") stays off until its sandbox lands (v1.1).
 
 **Workflow packs** (Connections → Workflow packs) add a method on top: with [OpenSpec](https://openspec.dev) turned on
 for a project, a job can run **propose → apply → archive**, and you review each step before the next. A pack's
@@ -188,7 +188,7 @@ program is installed once from a pinned, hashed lock (you read the exact package
 its files go only into the job's copy of your repo, never into `~/.claude` or `~/.codex`, and are never committed
 unless you tick them. [graphify](https://graphify.com) builds a local code graph for agent jobs on large projects and
 turns itself off where Metrics shows it doesn't save tokens. A different agent per phase, command chips and proposal
-cards are coming in M4.5b; graphify's AI pass in M4.5a-3.
+cards are coming in M4.5b; graphify's AI pass in v1.1.
 
 **Private projects** (Settings → Projects) go one step further: mark a repository private and everything for it stays
 on this machine. The router refuses every cloud agent and paid overflow before each run, not only when the job is
@@ -198,6 +198,13 @@ that one local model and nothing else, with its config and session data inside t
 folder. Small local models are weak agents and Switchboard says so: the model is checked for real tool calls before
 the agent is offered, and on a small GPU its autonomy is capped so you approve a plan and a diff before anything is
 committed.
+
+Its jobs are also **locked down by the kernel** where Linux allows it (unprivileged user namespaces): the only thing
+a job can reach is your model gateway, and only for model calls signed with that run's key. It can't reach any other
+address, do DNS lookups, use Docker or other programs' sockets, or run Windows programs, and only the job's copy of
+the project is writable. It can still *read* your files; they just can't leave the machine. Its file search
+(ripgrep) is a hash-locked tool pack you install once, so jobs download nothing. Status and `scripts/doctor.sh` say
+whether the lock-down is on, and why not if it isn't.
 
 <p align="center">
   <picture>
@@ -388,12 +395,13 @@ Day and Dusk themes, and local-model profiles matched to your GPU.
   Switchboard never extracts a login and hands it to another tool, because that risks your account.
 - **Agents are fenced in.** Jobs run only in folders you add to the Projects allowlist (never the Switchboard repo
   itself), in their own git worktree on a new branch, never on your checked-out branch. Nothing is pushed: each agent's
-  permissions, a sandbox without network (Codex) and a git setting in its environment all block it. Agents get no
+  permissions, a sandbox without network (Codex, and the local agent's kernel lock-down) and a git setting in its
+  environment all block it. Agents get no
   Switchboard keys, no SSH agent and no GitHub login, and every job has a budget, a turn cap and time limits.
   Switchboard and Paperclip never copy, read, move or write a CLI's login files.
 - **Never `sudo`.** Installers are pinned, downloaded to a file, hashed and shown to you before they run.
 - **Known limit: the portal has no login yet.** Anyone who can reach port 3000 has full access, which is why it
-  listens on loopback only. **Don't expose it to a network** until login lands (M7). Paperclip, which runs the agents,
+  listens on loopback only. **Don't expose it to a network** until login lands (M7a). Paperclip, which runs the agents,
   has no login either in its local mode: doctor and Status check that it listens on `127.0.0.1` only.
 - Some free tiers (for example Gemini's) may train on your prompts. Each provider card says so; use **Private** for anything you wouldn't send them.
 
@@ -436,18 +444,18 @@ through a gateway (see [Privacy](#privacy-and-security)); that is a decision abo
 | ✅ | **M2.5** Attachments and Activity log | Attach files and images in chat (button, drag-and-drop, paste); private attachments stay on your machine; attachments in jobs; a searchable list of every request |
 | ✅ | **M4.5a** Workflow packs foundation | Install spec and review workflows on demand, from the UI: pinned and hashed, set up only inside a job's copy of the project, never committed without your say. OpenSpec runs propose → apply → archive in one job; graphify builds a local code graph for agent jobs on large projects and turns itself off where it doesn't save tokens |
 | ✅ | **M4.5a-2** Private projects and a local agent | Mark a project private and every step stays on your machine: cloud agents and paid models are refused by the router, not just hidden. `opencode-local` runs jobs on your own GPU, with its model checked for real tool calls and its autonomy capped to what a small model can be trusted with |
-| 🔜 | **M4.5a-3** graphify's AI pass | graphify's semantic pass routed through Switchboard, with its cost under the job; local-only on a private project, in a sandbox that can reach nothing but the gateway |
-| 🔜 | **M4.5b** Workflow packs: routing and UI | A different agent or model per workflow phase, command chips in the composer, proposal cards, project presets, more packs |
-| 🔜 | **M5.5** Content Studio | Drafts, voice profiles, media pairing, export |
-| 🔜 | **M5** Studio | Image and video generation with cost confirmation: local Stable Diffusion for small GPUs, Grok Imagine as a paid opt-in, honest labels |
-| 🔜 | **M6.7** Local compute optimizer | Use every GPU (NVIDIA and AMD iGPU), see how each local model splits between GPU and RAM, a fit advisor and tuning |
+| ✅ | **M4.5a-3** A locked-down local agent | Jobs on your own GPU can reach your model gateway and nothing else: no other network address, no other program's sockets, and no writes outside the job's copy of the project, enforced by the kernel |
+| 🔜 | **M4.5b** Workflow packs: routing and UI | A different agent or model per workflow phase, command chips in the composer, proposal cards, project presets, and a diff review that shows the tests Switchboard ran |
+| 🔜 | **M5** Studio | Image generation on your GPU or in the cloud, video as a paid opt-in, cost confirmation and honest labels |
+| 🔜 | **M5.5** Content Studio | Drafts, voice profiles, media pairing, export; it never posts for you |
 | 🔜 | **M6.8** Custom providers and presets | Add any OpenAI-compatible provider, including local servers, with safety checks; presets for Cloudflare, NVIDIA, Ollama Cloud and Antigravity; YAML export and import |
-| 🔜 | **M6.9** Quiet beta | 5–10 users try real installs before launch |
-| 🔜 | **M7** Launch | One-command install on macOS and Linux, portal login, sandboxed full-auto jobs, CI, v1.0.0, a GitHub Pages site and a short promo video |
+| 🔜 | **M7a** Install and v1.0.0 | One-command install on Windows + WSL and Linux, portal login, every provider re-checked, v1.0.0, first testers |
+| 🔜 | **M7b** Launch | A GitHub Pages site, a short promo video, a re-recorded demo |
 <!-- roadmap:end -->
 
-This is the full road to launch; there is no "later" bucket. 💡 Ideas that come up now go to the
-[v1.1 list](docs/PROGRESS.md#v11-list).
+This is the full road to v1.0, which ships in December 2026. graphify's AI pass, more workflow packs (gstack and others),
+the local compute optimizer, full-auto jobs in a container sandbox and macOS are on the
+[v1.1 list](docs/PROGRESS.md#v11-list), where 💡 new ideas go too.
 
 ## FAQ
 
@@ -505,7 +513,7 @@ with config only; a test proves it. We have not shipped a provider that way yet.
 <details>
 <summary>macOS or Linux?</summary>
 
-Planned for M7. The stack is cross-platform but only Windows + WSL2 has been tried.
+Linux is planned for M7a and macOS for v1.1. The stack is cross-platform but only Windows + WSL2 has been tried.
 
 </details>
 

@@ -97,6 +97,9 @@ test.describe("private projects", () => {
     const card = page.getByRole("listitem").filter({ hasText: "OpenCode (local model)" }).first();
     await expect(card).toContainText("Small local models are weak agents");
     await expect(card).toContainText("read the diff before you approve it");
+    // M4.5a-3: what the kernel enforces, stated without overclaiming (it can still read your files).
+    await expect(card).toContainText("can reach LiteLLM for model calls and nothing else");
+    await expect(card).toContainText("It can still read your files");
   });
 
   test("hiring it repeats the warning and offers no autonomy above the cap", async ({ page }) => {
@@ -106,6 +109,7 @@ test.describe("private projects", () => {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("radio", { name: /OpenCode \(local model\)/ }).check();
     await expect(dialog.getByRole("note")).toContainText("Small local models are weak agents");
+    await expect(dialog).toContainText("can reach LiteLLM for model calls and nothing else");
     // the autonomy dial offers nothing above the cap, and says why
     await expect(dialog).toContainText("capped at autonomy 1");
     await expect(dialog).toContainText("Settings → Local models");

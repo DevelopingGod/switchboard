@@ -516,6 +516,18 @@ def hostprobe_down(mock_http):
 @pytest.fixture
 def hostprobe_up(mock_http):
     mock_http.get("http://hostprobe.test/health").respond(200, json={"status": "ok"})
+    # M4.5a-3: Status reads the local agent's lock-down from /hw (the launcher's self-test).
+    mock_http.get("http://hostprobe.test/hw").respond(
+        200,
+        json={
+            "sandbox": {
+                "available": True,
+                "reason": None,
+                "checks": {},
+                "launcher": ["/usr/bin/python3", "-I", "/srv/hostprobe/sandbox.py"],
+            }
+        },
+    )
     mock_http.get("http://hostprobe.test/cli").respond(
         200,
         json={

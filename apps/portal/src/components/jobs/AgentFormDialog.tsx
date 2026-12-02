@@ -58,6 +58,7 @@ export default function AgentFormDialog({
   const off: Record<number, string> = {};
   for (const [n, why] of Object.entries((agent?.levels ?? tpl?.levels) ?? {})) if (why) off[Number(n)] = why;
   const weak = agent?.weak ?? tpl?.weak ?? null;
+  const sandbox = agent?.sandbox ?? tpl?.sandbox ?? null;
   const models = agent?.models.length ? agent.models : (tpl?.models ?? []);
 
   const submit = async (e: React.FormEvent) => {
@@ -129,6 +130,8 @@ export default function AgentFormDialog({
               {weak}
             </p>
           )}
+          {/* M4.5a-3 (ADR 0022): whether its jobs are locked down on this machine. */}
+          {sandbox?.text && <p className={sandbox.enforced ? "text-[0.8125rem] text-ink-muted" : "text-[0.8125rem] text-warn"}>{sandbox.text}</p>}
 
           <div className="grid gap-1.5">
             <label htmlFor={`${ids}-name`} className="text-sm font-semibold">

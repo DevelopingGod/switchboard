@@ -23,7 +23,7 @@ export interface PackRow {
   trust: "verified" | "community";
   unverified: boolean;
   source: string;
-  kind: "npm" | "pypi" | "git";
+  kind: "npm" | "pypi" | "binary" | "git";
   package: string | null;
   version: string | null;
   homepage: string | null;
@@ -35,6 +35,9 @@ export interface PackRow {
   lock_problem: string | null;
   installable: boolean;
   auto: "graph" | null;
+  /** M4.5a-3: a tool pack (one program an agent needs, such as ripgrep), and the agents that use it. */
+  tool?: boolean;
+  used_by?: string[];
   flows: PackFlow[];
   installed: string | null;
   previous: string | null;

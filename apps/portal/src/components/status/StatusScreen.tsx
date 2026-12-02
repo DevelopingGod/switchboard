@@ -47,6 +47,7 @@ function sentence(c: SystemComponent): string {
       ? tStatus("ok.local_profile", { vram, label: c.label ?? c.profile ?? "" })
       : tStatus("degraded.local_profile", { label: c.label ?? c.profile ?? "", models: (c.missing ?? []).join(", ") });
   }
+  if (key === "agent_sandbox" && c.status !== "ok") return tStatus("degraded.agent_sandbox", { reason: c.reason ?? "" });
   if (c.status === "ok") return tStatus(`ok.${key}` as StatusKey);
   if (c.status === "degraded" && key === "model_sync") return tStatus("degraded.model_sync");
   if (c.code === "quota_high" && c.quota) {

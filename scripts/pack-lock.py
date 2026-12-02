@@ -14,15 +14,20 @@ npm packs: `npm install --package-lock-only --ignore-scripts` in a scratch folde
 package-lock (URL + sha512 integrity of every package). PyPI packs: for each supported Python (3.11-3.14) and
 platform (manylinux x86_64/aarch64, macOS arm64/x86_64), `pip install --dry-run --report --only-binary :all:`
 picks the exact wheels; a target that can't be satisfied is recorded with pip's reason. A pinned pip wheel is
-recorded too: hostprobe installs with it, so the host needs no pip, venv package or sudo.
+recorded too: hostprobe installs with it, so the host needs no pip, venv package or sudo. Binary packs
+(`github:<owner>/<repo>@<version>`, M4.5a-3): per platform, a release asset's sha256 and the sha256 of the one
+file taken out of it.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -65,6 +70,7 @@ SPEC_FIELDS = (
     "allow",
     "cache",
     "auto",
+    "binary",
 )
 
 
@@ -213,6 +219,45 @@ def lock_pypi(name: str, version: str) -> dict:
     }
 
 
+def get_bytes(url: str, limit: int = 200 * 1024 * 1024) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "switchboard-pack-lock"})  # noqa: S310 - https
+    with urllib.request.urlopen(req, timeout=120) as r:  # noqa: S310 - the manifest's GitHub release
+        return r.read(limit)
+
+
+def lock_binary(repo: str, version: str, targets: dict) -> dict:
+    """A GitHub release asset per platform: the tarball's sha256 (checked against the release's own .sha256
+    file when it publishes one) and the sha256 of the one file Switchboard takes out of it. Nothing is run."""
+    out = {}
+    for key, t in sorted(targets.items()):
+        url = f"https://github.com/{repo}/releases/download/{version}/{t['asset']}"
+        data = get_bytes(url)
+        sha = hashlib.sha256(data).hexdigest()
+        try:
+            published = get_bytes(url + ".sha256", 4096).decode().split()[0]
+        except OSError:
+            published = None
+        if published is not None and published != sha:
+            sys.exit(f"{t['asset']}: sha256 {sha} doesn't match the release's .sha256 ({published})")
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+            m = tf.getmember(t["member"])
+            if not m.isfile():
+                sys.exit(f"{t['asset']}: {t['member']} is not a regular file")
+            f = tf.extractfile(m)
+            inner = f.read() if f else b""
+        out[key] = {
+            "url": url,
+            "sha256": sha,
+            "size": len(data),
+            "published_sha256": published is not None,
+            "member": t["member"],
+            "member_sha256": hashlib.sha256(inner).hexdigest(),
+            "member_size": len(inner),
+        }
+        print(f"{key}: {t['asset']} {sha}{' (matches the release)' if published else ''}")
+    return {"targets": out}
+
+
 def build(pack_id: str) -> dict:
     manifest = yaml.safe_load((PACKS / pack_id / "pack.yaml").read_text())
     if manifest.get("scope") != ["project"]:
@@ -226,6 +271,14 @@ def build(pack_id: str) -> dict:
     elif kind == "pypi":
         name, _, version = rest.partition("==")
         lock.update(package=name, version=version, pypi=lock_pypi(name, version))
+    elif kind == "github":
+        repo, _, version = rest.partition("@")
+        lock.update(
+            kind="binary",
+            package=repo,
+            version=version,
+            binary=lock_binary(repo, version, manifest["binary"]),
+        )
     else:
         sys.exit(f"{pack_id}: unsupported source {source}")
     return lock

@@ -121,7 +121,7 @@ agents:
     #           adapter: { filesystemScope: workspace, networkScope: allowlist, networkAllowlist: ["api.anthropic.com:443"] } }
     full_unavailable: >-
       Level 3 is off: it needs a sandbox, and Paperclip's fails to start on this Linux (merged /usr). A locked-down
-      container per job is planned (ADR 0010, M7). Level 3 never runs without a sandbox.
+      container per job is planned for v1.1 (ADR 0010). Level 3 never runs without a sandbox.
 
   codex:
     label: Codex
@@ -135,7 +135,7 @@ agents:
       read_only: [exec, --json, -s, read-only, -C, "{worktree}", "{prompt}"]
       edit: [exec, --json, -s, workspace-write, -c, sandbox_workspace_write.network_access=false,
              -C, "{worktree}", "{prompt}"]
-    full_unavailable: Level 3 is off until the per-job container sandbox lands (ADR 0010, M7).
+    full_unavailable: Level 3 is off until the per-job container sandbox lands in v1.1 (ADR 0010).
 
   opencode:
     label: OpenCode
@@ -150,7 +150,7 @@ agents:
     profiles:
       read_only: [run, --format, json, -m, "{model}", --dir, "{worktree}", "{prompt}"]
       edit: [run, --format, json, -m, "{model}", --dir, "{worktree}", "{prompt}"]
-    full_unavailable: Level 3 is off until the per-job container sandbox lands (ADR 0010, M7).
+    full_unavailable: Level 3 is off until the per-job container sandbox lands in v1.1 (ADR 0010).
 
   # Paid overflow (M6.5, ADR 0015): OpenCode on a paid model through LiteLLM. Never in an automatic chain:
   # it runs only for a job you confirmed as "Paid — up to $X" while every subscription window was used up.
@@ -167,7 +167,7 @@ agents:
     profiles:
       read_only: [run, --format, json, -m, "{model}", --dir, "{worktree}", "{prompt}"]
       edit: [run, --format, json, -m, "{model}", --dir, "{worktree}", "{prompt}"]
-    full_unavailable: Level 3 is off until the per-job container sandbox lands (ADR 0010, M7).
+    full_unavailable: Level 3 is off until the per-job container sandbox lands in v1.1 (ADR 0010).
 
   # M4.5a-2 (ADR 0021): OpenCode on the local model through LiteLLM — the one agent a private project can
   # use. Never in an automatic chain: you hire it or pick it. Its model is the `local-agent` alias, which
@@ -192,10 +192,16 @@ agents:
     weak: >-
       Small local models are weak agents. This one runs entirely on your machine, which is the point, but
       expect it to need more tries than a cloud agent — and read the diff before you approve it.
+    # M4.5a-3 (ADR 0022): every run starts through hostprobe's launcher. Where the machine supports it (user
+    # namespaces; checked by /hw, never assumed), LiteLLM is the only address the run can reach and files
+    # outside its worktree are read-only. Its search tool is the ripgrep pack (Connections → Workflow packs),
+    # re-hashed before each run, so OpenCode never downloads one.
+    sandbox: litellm-only
+    tools: [ripgrep]
     profiles:
       read_only: [run, --format, json, -m, "{model}", --dir, "{worktree}", "{prompt}"]
       edit: [run, --format, json, -m, "{model}", --dir, "{worktree}", "{prompt}"]
-    full_unavailable: Level 3 is off until the per-job container sandbox lands (ADR 0010, M7).
+    full_unavailable: Level 3 is off until the per-job container sandbox lands in v1.1 (ADR 0010).
 
   # Shown in the registry but not run yet: their flags aren't verified on a Linux install (docs/m4a.md).
   gemini-cli:

@@ -230,7 +230,9 @@ test("Status view lists every component with its fix", async ({ page }) => {
   const paperclip = rows.filter({ hasText: "Paperclip (jobs)" });
   await expect(paperclip).toContainText("No login (local only)");
   await expect(paperclip).toContainText("Listens on 127.0.0.1 only");
-  await expect(rows.filter({ hasText: "Model gateway" })).toContainText("Running.");
+  // Anchored: the local agent's lock-down row also mentions the model gateway (M4.5a-3).
+  await expect(rows.filter({ hasText: /^Model gateway/ })).toContainText("Running.");
+  await expect(rows.filter({ hasText: /^Local agent lock-down/ })).toContainText("can reach only the model gateway");
   await expect(page.getByRole("status").first()).toContainText("need attention");
 
   // A provider with a failed registration gets an in-app fix.

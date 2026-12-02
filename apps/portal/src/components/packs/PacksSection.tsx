@@ -12,7 +12,7 @@ export async function PacksSection() {
   if (!r.ok) return null; // the router-down notice above already covers this page
   const lib = r.data;
   return (
-    <section aria-labelledby="sec-packs" className="grid gap-4">
+    <section id="packs" aria-labelledby="sec-packs" className="grid scroll-mt-20 gap-4">
       <div className="grid gap-1">
         <h2 id="sec-packs" className="heading text-2xl!">
           {tPacks("section.title")}

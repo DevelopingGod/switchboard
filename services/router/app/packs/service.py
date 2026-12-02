@@ -125,7 +125,7 @@ def settings_of(project: Project, reg: Registry | None = None) -> dict[str, dict
     raw = project.packs or {}
     out: dict[str, dict[str, Any]] = {}
     for pack in reg.packs.values():
-        if not pack.installable:
+        if not pack.installable or pack.tool:  # a tool pack has no per-project settings (M4.5a-3)
             continue
         cur = raw.get(pack.id) or {}
         hosts = [h for h in cur.get("hosts") or list(pack.hosts) if h in pack.hosts]

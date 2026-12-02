@@ -18,6 +18,7 @@ export const statusStrings = {
     hostprobe: "CLI detector",
     local_profile: "Local models",
     classifier: "Intent classifier",
+    agent_sandbox: "Local agent lock-down",
   },
   ok: {
     router: "Running.",
@@ -30,6 +31,7 @@ export const statusStrings = {
     provider: "Working.",
     local_profile: "Detected {vram} → profile “{label}”. Its models are pulled.",
     classifier: "Arch-Router is reading each message to pick the right rule.",
+    agent_sandbox: "On. The local agent’s jobs can reach only the model gateway, and only their own copy of the project is writable.",
   },
   down: {
     router: "Not running, so nothing else can be checked.",
@@ -45,6 +47,7 @@ export const statusStrings = {
     model_sync: "Waiting for the gateway.",
     local_profile: "Profile “{label}”: not pulled yet: {models}.",
     classifier: "Not available, so routing uses keyword rules for now.",
+    agent_sandbox: "Not available on this machine ({reason}), so the local agent’s jobs use your normal network.",
   },
   /** M4b (ADR 0007): Paperclip has no login, so these two facts are always shown. */
   paperclip: {
@@ -95,6 +98,7 @@ export const statusStrings = {
     open_ollama: "Open the Ollama app on Windows (it starts the local model server).",
     start_paperclip: "In an Ubuntu terminal, run: paperclipai service start",
     start_hostprobe: "In an Ubuntu terminal, run: systemctl --user restart switchboard-hostprobe",
+    enable_userns: "Turn on unprivileged user namespaces (docs/TROUBLESHOOTING.md: “The local agent isn’t locked down”), then check again.",
   },
   done: {
     resync: "Models resynced.",

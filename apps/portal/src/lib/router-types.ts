@@ -348,6 +348,7 @@ export type ComponentFix =
   | "start_hostprobe"
   | "pull_models"
   | "rebuild_rollups"
+  | "enable_userns"
   | `retest:${string}`;
 
 export interface SystemComponent {
@@ -376,6 +377,8 @@ export interface SystemComponent {
   state?: "ok" | "behind" | "stopped";
   pending_buckets?: number;
   last_run_at?: string | null;
+  /** M4.5a-3, the agent_sandbox row: why the local agent's jobs can't be locked down here. */
+  reason?: string | null;
 }
 
 export interface PaperclipNotes {
@@ -695,6 +698,8 @@ export interface JobPreview {
   paid_budget_usd?: number | null;
   /** M4.5a-2 (ADR 0021): a local agent would take this job — what that means, before it runs. */
   weak?: string | null;
+  /** M4.5a-3 (ADR 0022): whether that agent's jobs are locked down on this machine, in words. */
+  sandbox?: string | null;
   overflow?: { ready: boolean; left_usd: number | null; model: string | null };
 }
 
@@ -846,7 +851,17 @@ export interface AgentRow {
   local?: boolean;
   /** M4.5a-2 (ADR 0021): what to say before relying on it — a small local model is a weak agent. */
   weak?: string | null;
+  /** M4.5a-3 (ADR 0022): whether its jobs are locked down here, in words (null: no sandbox configured). */
+  sandbox?: AgentSandbox | null;
+  /** M4.5a-3: a tool pack it needs (ripgrep) isn't installed: the reason, with where to install it. */
+  tools_missing?: string | null;
   subscription?: SubscriptionView | null;
+}
+
+export interface AgentSandbox {
+  mode: string;
+  enforced: boolean;
+  text: string | null;
 }
 
 export interface AgentTemplate {
@@ -862,6 +877,7 @@ export interface AgentTemplate {
   /** M4.5a-2 (ADR 0021): a local agent, and the plain warning the hire card shows for it. */
   local?: boolean;
   weak?: string | null;
+  sandbox?: AgentSandbox | null;
 }
 
 export interface AgentsResponse {

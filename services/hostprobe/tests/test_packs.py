@@ -252,6 +252,140 @@ class LockAndDownloadTests(PackEnv):
         self.assertEqual(env["HOME"], "/tmp/h")
 
 
+RG = "#!/bin/sh\necho 'ripgrep 15.1.0 (fake)'\n"
+
+
+def tarball(files: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in files.items():
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(data), 0o755
+            tf.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def binary_lock(data: bytes, inner: bytes, pid: str = "fakerg") -> dict:
+    """A binary (tool) pack's lock, the shape scripts/pack-lock.py writes for ripgrep (M4.5a-3)."""
+    sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+    return {
+        "lock_version": 1,
+        "kind": "binary",
+        "package": "example/fakerg",
+        "version": "1.0.0",
+        "spec": {
+            "id": pid,
+            "name": "Fake rg",
+            "trust": "verified",
+            "source": "github:example/fakerg@1.0.0",
+            "scope": ["project"],
+            "bins": {"rg": "rg"},
+            "detect": ["rg", "--version"],
+        },
+        "binary": {
+            "targets": {
+                packs.binary_target(): {
+                    "url": "https://github.com/example/fakerg/releases/download/1.0.0/fakerg-1.0.0.tar.gz",
+                    "sha256": sha(data),
+                    "size": len(data),
+                    "member": "fakerg-1.0.0/rg",
+                    "member_sha256": sha(inner),
+                }
+            }
+        },
+    }
+
+
+class BinaryPackTests(PackEnv):
+    """A tool pack (ripgrep, M4.5a-3): one archive, one file out of it, both hash-checked; nothing run but
+    its `--version` check."""
+
+    def setUp(self):
+        super().setUp()
+        self.inner = RG.encode()
+        self.data = tarball(
+            {"fakerg-1.0.0/rg": self.inner, "fakerg-1.0.0/README": b"hi", "fakerg-1.0.0/x.sh": b"x"}
+        )
+        self.fetched: list[str] = []
+
+    def fetch(self, data):
+        def f(url):
+            self.fetched.append(url)
+            return data
+
+        return f
+
+    def test_the_shipped_ripgrep_lock_loads(self):
+        with mock.patch.dict(os.environ, {"SWITCHBOARD_PACKS_DIR": str(packs.SRC_ROOT)}):
+            lock = packs.load_lock("ripgrep")
+        self.assertEqual(
+            (lock["kind"], lock["package"], lock["version"]), ("binary", "BurntSushi/ripgrep", "15.1.0")
+        )
+        x = lock["binary"]["targets"]["linux_x86_64"]
+        self.assertTrue(
+            x["url"].startswith("https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/")
+        )
+        # the same rg OpenCode 1.19.6 downloads by itself (docs/m45a3.md)
+        self.assertEqual(
+            x["member_sha256"], "ebeaf56f8a25e102e9419933423738b3a2a613a444fd749d695e15eba53f71f2"
+        )
+
+    def test_plan_names_the_archive_and_runs_nothing(self):
+        lock = self.write_lock(binary_lock(self.data, self.inner))
+        p = packs.plan(lock, ["/usr/bin", "/bin"])
+        self.assertIsNone(p["problem"])
+        self.assertEqual(p["source"], "https://github.com/example/fakerg/releases/tag/1.0.0")
+        self.assertIn("from github.com, checked against the lock's sha256", p["commands"][0])
+        self.assertIn("nothing is run to install it", p["commands"][1])
+        self.assertFalse(any("wrapper" in c for c in p["commands"]))
+        self.assertEqual(self.fetched, [])
+
+    def test_install_takes_out_one_file_read_only_and_rehashable(self):
+        lock = self.write_lock(binary_lock(self.data, self.inner))
+        logs: list[str] = []
+        st = packs.install(lock, ["/usr/bin", "/bin"], self.root, logs.append, self.fetch(self.data))
+        self.assertEqual(st["current"], "1.0.0")
+        vdir = packs.version_dir("fakerg", "1.0.0")
+        rg = vdir / "sbbin" / "rg"
+        self.assertEqual(rg.read_bytes(), self.inner)
+        self.assertEqual(sorted(p.name for p in (vdir / "sbbin").iterdir()), ["rg"])  # nothing else kept
+        self.assertFalse(os.access(rg, os.W_OK))
+        self.assertTrue(os.access(rg, os.X_OK))
+        v = packs.verify("fakerg")
+        self.assertTrue(v["ok"], v)
+        self.assertEqual(v["bin"], str(vdir / "sbbin"))
+        self.assertTrue(any("ripgrep 15.1.0 (fake)" in line for line in logs), logs)
+
+    def test_a_changed_archive_or_program_is_refused(self):
+        lock = self.write_lock(binary_lock(self.data, self.inner))
+        other = tarball({"fakerg-1.0.0/rg": b"#!/bin/sh\necho evil\n"})
+        with self.assertRaises(packs.PackError) as e:
+            packs.install(lock, ["/usr/bin"], self.root, lambda _t: None, self.fetch(other))
+        self.assertIn("doesn't match the hash in the lock", e.exception.message)
+        # the archive matches but the program inside doesn't (a lock edited by hand)
+        lock = binary_lock(self.data, b"something else")
+        self.write_lock(lock)
+        with self.assertRaises(packs.PackError) as e:
+            packs.install(lock, ["/usr/bin"], self.root, lambda _t: None, self.fetch(self.data))
+        self.assertIn("rg inside fakerg-1.0.0.tar.gz", e.exception.message)
+        self.assertIsNone(packs.current("fakerg"))
+        self.assertFalse(packs.version_dir("fakerg", "1.0.0").exists())
+
+    def test_no_build_for_this_machine_is_said_plainly(self):
+        lock = binary_lock(self.data, self.inner)
+        lock["binary"]["targets"] = {"linux_riscv64": next(iter(lock["binary"]["targets"].values()))}
+        self.write_lock(lock)
+        p = packs.plan(lock, ["/usr/bin"])
+        self.assertIn("has no locked build for", p["problem"])
+        self.assertIn("linux riscv64", p["problem"])
+
+    def test_github_release_hosts_are_allowed_and_nothing_else(self):
+        for host in ("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"):
+            self.assertIn(host, packs.DOWNLOAD_HOSTS)
+        with self.assertRaises(packs.PackError):
+            packs.fetch("https://raw.githubusercontent.com/x/y/main/rg")
+
+
 class StoreTests(PackEnv):
     def test_read_only_verified_tamper_refused_with_one_action(self):
         vdir = self.install_fake()

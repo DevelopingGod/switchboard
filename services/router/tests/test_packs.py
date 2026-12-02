@@ -520,4 +520,4 @@ async def test_unverified_packs_need_an_extra_confirm(client, pfakes, packs_dir,
 
 async def test_health_reports_packs(client, pfakes):
     r = await client.get("/health")
-    assert r.json()["packs"] == "ok (3 packs)"
+    assert r.json()["packs"] == "ok (4 packs)"

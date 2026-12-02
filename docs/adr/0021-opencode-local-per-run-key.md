@@ -1,6 +1,8 @@
 # 0021. `opencode-local`: a per-run key, a worktree home, a probed model and a capped autonomy
 
-Status: accepted (2026-11-29, M4.5a-2)
+Status: accepted (2026-11-29, M4.5a-2). **Corrected 2026-12-02 (M4.5a-3, [ADR 0022](0022-litellm-only-sandbox.md)):**
+the npm conclusion below was wrong. OpenCode does fetch, and the fix is a read-only config folder, not a prepared
+home. The process is now kernel-confined where the machine allows it.
 
 ## Context
 A private project refuses every cloud agent (ADR 0020), so without a local agent it can run nothing at
@@ -42,6 +44,13 @@ unreachable left the job's home empty, where without the flags 26 packages appea
 call, which is after plugins load, so that is where an install would have shown; neither *finished*, so
 the evidence is strong rather than conclusive. Revisited in M4.5a-3, which is where the sandbox ships.
 
+> **Correction (2026-12-02, M4.5a-3).** That evidence was measured only *inside* a sandbox, where nothing could be
+> fetched. The real, unsandboxed jobs 21 and 22 left `@opencode-ai/plugin` plus 26 packages (64 MB), a 111 MB npm
+> cache and a downloaded `rg` in their worktree homes. OpenCode runs its plugin install for every config folder
+> whatever the flags say, and skips it only when the folder isn't writable. So the fetch was real. The fix is
+> **one read-only folder** (`--lock-dir`, with or without the sandbox) and **one hash-locked binary**: ripgrep,
+> as a tool pack in the pack store. The prepared home of option (c) was never needed. Details: docs/m45a3.md.
+
 ## Decision
 - `config/agents.yaml` gains `opencode-local`: `local: true`, OpenCode through LiteLLM on the
   **`local-agent`** alias, never in an automatic chain, hireable. The loader refuses `local: true`
@@ -61,14 +70,15 @@ the evidence is strong rather than conclusive. Revisited in M4.5a-3, which is wh
   `.switchboard/home`, like the pack wrappers (ADR 0018).
 - **Nothing of OpenCode's own reaches out**: sharing disabled, update check off, models.dev fetch off,
   LSP downloads off, npm plugin install off, and the owner's own skills never read. Every name was read
-  out of the installed binary.
+  out of the installed binary. *(Corrected in M4.5a-3: the flags don't stop the plugin install or the ripgrep
+  download. A read-only config folder and the ripgrep tool pack do.)*
 - **The UI says what this is** — on the hire card, the fleet card and the New-job preview.
 
 ## Consequences
 - A private project can run jobs today, on a weak agent, with the owner in the loop at every step.
 - What is enforced here is the *model* (by the key) and OpenCode's own reaching-out (by its flags). The
   process still has the machine's ordinary network: the kernel-enforced version, where LiteLLM is the
-  only routable address, is M4.5a-3.
+  only routable address, is M4.5a-3. *(Shipped: ADR 0022.)*
 - The probe costs one small local call on hire and on a profile change.
 - A profile with no `agent` model serves no `local-agent` alias, and the agent says so rather than
   failing at run time.

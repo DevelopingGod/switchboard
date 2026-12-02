@@ -40,6 +40,12 @@ test.describe("pack library", () => {
     await expect(gstack).toContainText("Unverified");
     await expect(gstack).toContainText("Can't be installed: gstack installs into your home folder (~/.claude/skills)");
     await expect(gstack.getByRole("button", { name: "Install" })).toHaveCount(0);
+    // M4.5a-3: a tool pack names the agents that need it, and isn't offered per project.
+    const rg = card(page, "ripgrep");
+    await expect(rg).toContainText("Installed 15.1.0");
+    await expect(rg).toContainText("Used by");
+    await expect(rg).toContainText("OpenCode (local model)");
+    await expect(rg).toContainText("re-checked before every run");
   });
 
   test("update: read the plan (exact package, hashes, where files go), confirm, watch the log, roll back", async ({ page }) => {

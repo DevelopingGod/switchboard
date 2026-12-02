@@ -23,6 +23,7 @@ from app import (
     db,
     fleet,
     hostprobe_client,
+    jobs,
     local_profile,
     ollama,
     quota,
@@ -33,6 +34,7 @@ from app import (
     tool_probe,
     user_settings,
 )
+from app.agents import load_agents
 from app.config import get_settings
 from app.db import get_session
 from app.deps import litellm, require_admin
@@ -176,6 +178,13 @@ async def components(request: Request, session: AsyncSession) -> list[dict[str, 
     ]
     # Local models (M3a): the active profile, its classifier, missing models.
     out += await _local_rows(ollama_ok)
+    # M4.5a-3 (ADR 0022): whether the local agent's jobs can be locked down here (the launcher's self-test).
+    if probe_up and any(a.sandbox for a in load_agents().agents.values()):
+        sb = await jobs.sandbox_facts()
+        if sb is not None:
+            ok = sb.get("available") is True
+            fix = None if ok else "enable_userns"
+            out.append(_c("agent_sandbox", "ok" if ok else "degraded", fix, reason=sb.get("reason")))
     # M6.5: the Metrics rollup worker (M6 carry-over) and each subscription account's usage window.
     rh = await rollup.health(session)
     out.append(

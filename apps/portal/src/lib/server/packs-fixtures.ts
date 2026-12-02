@@ -74,6 +74,23 @@ function seed(): PacksStore {
           installable: false,
           repository: "https://github.com/garrytan/gstack",
         }),
+        // M4.5a-3: the tool pack the local agent's file search needs (hash-locked, re-checked before each run).
+        pack({
+          id: "ripgrep",
+          name: "ripgrep",
+          summary: "The file search the local agent uses. Installed here, hash-locked, so its jobs never download it.",
+          source: "github:BurntSushi/ripgrep@15.1.0",
+          kind: "binary",
+          package: "BurntSushi/ripgrep",
+          version: "15.1.0",
+          homepage: "https://github.com/BurntSushi/ripgrep",
+          repository: "https://github.com/BurntSushi/ripgrep",
+          license: "MIT OR Unlicense",
+          hosts: [],
+          tool: true,
+          used_by: ["OpenCode (local model)"],
+          installed: "15.1.0",
+        }),
         pack({
           id: "openspec",
           name: "OpenSpec",

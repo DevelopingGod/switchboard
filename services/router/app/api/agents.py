@@ -95,7 +95,12 @@ async def _stats(session: AsyncSession) -> dict[str, dict[str, Any]]:
 
 
 def _agent_json(
-    a: AgentDef, reg: AgentRegistry, clis: dict[str, Any], bwrap: bool | None, st: dict[str, Any]
+    a: AgentDef,
+    reg: AgentRegistry,
+    clis: dict[str, Any],
+    bwrap: bool | None,
+    st: dict[str, Any],
+    sb: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     row = clis.get(a.cli) or {}
     done, failed = st.get("done", 0), st.get("failed", 0)
@@ -142,6 +147,17 @@ def _agent_json(
         # say plainly that a small local model is a weak agent.
         "local": a.local,
         "weak": a.weak,
+        # M4.5a-3 (ADR 0022): whether its jobs are locked down here, in words; and a missing tool pack.
+        "sandbox": (
+            {
+                "mode": a.sandbox,
+                "enforced": bool(sb and sb.get("available") is True),
+                "text": jobs.sandbox_line(a, sb),
+            }
+            if a.sandbox
+            else None
+        ),
+        "tools_missing": None,  # filled by the caller (asks hostprobe)
         "subscription": None,  # filled by the caller: the usage window of the agent's account (M6.5)
     }
 
@@ -150,11 +166,13 @@ def _agent_json(
 async def list_agents(session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     reg = await fleet.refresh(session)
     clis, bwrap = await jobs.host_facts()
+    sb = await jobs.sandbox_facts() if any(a.sandbox for a in reg.agents.values()) else None
     m = await jobs.meta(session)
     stats = await _stats(session)
     out = []
     for a in reg.agents.values():
-        d = _agent_json(a, reg, clis, bwrap, stats.get(a.id, {}))
+        d = _agent_json(a, reg, clis, bwrap, stats.get(a.id, {}), sb)
+        d["tools_missing"] = await jobs.tools_missing(a)
         if a.runnable:
             d["spent_today_list_usd"] = round(await jobs.agent_spent_today(session, a.id), 4)
         d["subscription"] = await _subscription(session, reg, a)
@@ -178,6 +196,15 @@ async def list_agents(session: AsyncSession = Depends(get_session)) -> dict[str,
                 # M4.5a-2 (ADR 0021): a local agent, and what the hire card must say about it.
                 "local": t.local,
                 "weak": t.weak,
+                "sandbox": (
+                    {
+                        "mode": t.sandbox,
+                        "enforced": bool(sb and sb.get("available") is True),
+                        "text": jobs.sandbox_line(t, sb),
+                    }
+                    if t.sandbox
+                    else None
+                ),
             }
             for t in base.agents.values()
             if not t.paid
@@ -216,8 +243,10 @@ async def _subscription(session: AsyncSession, reg: AgentRegistry, a: AgentDef) 
 async def _one(session: AsyncSession, a: AgentDef) -> dict[str, Any]:
     reg = agents_mod.load_agents()
     clis, bwrap = await jobs.host_facts()
+    sb = await jobs.sandbox_facts() if a.sandbox else None
     stats = await _stats(session)
-    d = _agent_json(a, reg, clis, bwrap, stats.get(a.id, {}))
+    d = _agent_json(a, reg, clis, bwrap, stats.get(a.id, {}), sb)
+    d["tools_missing"] = await jobs.tools_missing(a)
     d["subscription"] = await _subscription(session, reg, a)
     return d
 
