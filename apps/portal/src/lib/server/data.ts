@@ -1,6 +1,7 @@
 import "server-only";
 import { connection } from "next/server";
 import { routerGet, routerGetAdmin, type Result } from "./router";
+import type { PackChip } from "@/lib/packs-types";
 import type {
   CatalogModel,
   CatalogResponse,
@@ -33,6 +34,8 @@ export interface ChatData {
   current: ThreadResponse | null;
   /** Settings → Privacy (false when the setting can't be read). */
   privateDefault: boolean;
+  /** M4.5b: composer chips (none when the router can't list them: chat works without). */
+  chips: PackChip[];
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -41,9 +44,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export async function loadChat(id: string | undefined): Promise<Result<ChatData>> {
   await connection();
   const wanted = id && UUID.test(id) ? id : null;
-  const [cur, settings] = await Promise.all([
+  const [cur, settings, chips] = await Promise.all([
     wanted ? routerGetAdmin<ThreadResponse>(`/chat/threads/${wanted}`) : Promise.resolve(null),
     routerGet<SettingsView>("/settings"),
+    routerGetAdmin<{ chips: PackChip[] }>("/packs/chips"),
   ]);
   if (!settings.ok) return settings; // the router being down is the one thing the page shows
   return {
@@ -51,6 +55,7 @@ export async function loadChat(id: string | undefined): Promise<Result<ChatData>
     data: {
       current: cur && cur.ok ? cur.data : null,
       privateDefault: settings.ok && settings.data.private_by_default,
+      chips: chips.ok ? chips.data.chips : [],
     },
   };
 }

@@ -18,10 +18,11 @@ import type {
   PrivateImpact,
   PrivateResult,
   ProjectRow,
+  ProjectTests,
   ProjectWorktrees,
   OverflowSettings,
 } from "@/lib/router-types";
-import type { PackLibrary, ProjectPacks } from "@/lib/packs-types";
+import type { PackChip, PackLibrary, ProjectPacks, ProposalCardData } from "@/lib/packs-types";
 
 /**
  * Jobs, the agent fleet and projects (M4b). Every call goes to the router from the server with the admin
@@ -287,7 +288,12 @@ export async function loadProjectPacks(projectId: number): Promise<ActionResult<
   return res(await routerGetAdmin<ProjectPacks>(`/projects/${projectId}/packs`));
 }
 
-export async function setProjectPacks(projectId: number, packs: Record<string, { enabled?: boolean; mode?: string; hosts?: string[]; turn_back_on?: boolean }>): Promise<ActionResult<ProjectPacks>> {
+const ROUTE_KEY = /^[a-z0-9-]{1,20}\.[a-z0-9-]{1,20}$/;
+
+export async function setProjectPacks(
+  projectId: number,
+  packs: Record<string, { enabled?: boolean; mode?: string; hosts?: string[]; turn_back_on?: boolean; routes?: Record<string, string> }>,
+): Promise<ActionResult<ProjectPacks>> {
   if (!Number.isInteger(projectId) || projectId < 1) return { ok: false, error: "Invalid project." };
   const body: Record<string, Record<string, unknown>> = {};
   for (const [id, c] of Object.entries(packs ?? {})) {
@@ -303,6 +309,12 @@ export async function setProjectPacks(projectId: number, packs: Record<string, {
       e.hosts = c.hosts;
     }
     if (c.turn_back_on === true) e.turn_back_on = true;
+    if (c.routes !== undefined) {
+      // M4.5b: {"change.apply": "codex" | "auto"} — the router checks the agent is set up here (and local, if private)
+      const ok = typeof c.routes === "object" && c.routes !== null && Object.entries(c.routes).length <= 20 && Object.entries(c.routes).every(([k, v]) => ROUTE_KEY.test(k) && (v === "auto" || AGENT_ID.test(String(v))));
+      if (!ok) return { ok: false, error: "Invalid step agents." };
+      e.routes = c.routes;
+    }
     body[id] = e;
   }
   const r = await routerSend<ProjectPacks>("PUT", `/projects/${projectId}/packs`, { packs: body });
@@ -322,3 +334,39 @@ export async function loadProjectFlows(projectId: number): Promise<ActionResult<
   return { ok: true, data: flows };
 }
 
+
+// --- M4.5b: Switchboard's own test runs, proposal cards, composer chips -------------------------------------
+export async function loadProjectTests(projectId: number): Promise<ActionResult<ProjectTests>> {
+  if (!Number.isInteger(projectId) || projectId < 1) return { ok: false, error: "Invalid project." };
+  return res(await routerGetAdmin<ProjectTests>(`/projects/${projectId}/tests`));
+}
+
+export async function setProjectTests(projectId: number, change: { command?: string | null; network?: boolean }): Promise<ActionResult<ProjectTests>> {
+  if (!Number.isInteger(projectId) || projectId < 1) return { ok: false, error: "Invalid project." };
+  const body: Record<string, unknown> = {};
+  if (change.command !== undefined) {
+    if (change.command !== null && (typeof change.command !== "string" || change.command.length > 400)) return { ok: false, error: "The test command must be one line, up to 400 characters." };
+    body.command = change.command === null ? null : change.command.trim() || null;
+  }
+  if (change.network !== undefined) {
+    if (typeof change.network !== "boolean") return { ok: false, error: "Invalid network setting." };
+    body.network = change.network;
+  }
+  const r = await routerSend<ProjectTests>("PUT", `/projects/${projectId}/tests`, body);
+  revalidatePath("/settings/projects");
+  return res(r);
+}
+
+export async function rerunJobTests(id: number): Promise<ActionResult<JobView>> {
+  if (!Number.isInteger(id) || id < 1) return { ok: false, error: "Invalid job." };
+  return res(await routerSend<JobView>("POST", `/jobs/${id}/tests`, {}));
+}
+
+export async function loadProposalCard(id: number): Promise<ActionResult<ProposalCardData>> {
+  if (!Number.isInteger(id) || id < 1) return { ok: false, error: "Invalid job." };
+  return res(await routerGetAdmin<ProposalCardData>(`/jobs/${id}/proposal-card`));
+}
+
+export async function loadPackChips(): Promise<ActionResult<{ chips: PackChip[] }>> {
+  return res(await routerGetAdmin<{ chips: PackChip[] }>("/packs/chips"));
+}

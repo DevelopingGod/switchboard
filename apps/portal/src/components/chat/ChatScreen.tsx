@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import dynamic from "next/dynamic";
-import { ArrowDown, MessageSquare } from "lucide-react";
+import { ArrowDown, FileSignature, MessageSquare } from "lucide-react";
 import { Composer, type ComposerSend } from "@/components/kit/Composer";
 import { EmptyState } from "@/components/kit/EmptyState";
 import { useToast } from "@/components/kit/Toast";
@@ -14,6 +14,7 @@ import { THREAD_UPDATED, notifyThreadsChanged } from "@/lib/thread-events";
 import { PENDING_KEY, type PendingMessage } from "@/lib/pending";
 import { useMedia } from "@/lib/use-media";
 import type { AttachmentInfo, ChatStreamBody, ChatThread, RouteInfo, TargetsResponse, ThreadResponse } from "@/lib/router-types";
+import type { PackChip } from "@/lib/packs-types";
 import { useAttachments } from "@/lib/attachments";
 import { t } from "@/i18n/strings";
 import { tChat } from "@/i18n/chat";
@@ -23,6 +24,9 @@ import { StaticHeader, ThreadHeader } from "./ThreadHeader";
 
 // M2.5: the composer's chips appear only once a file is added: their own chunk.
 const ComposerAttachments = dynamic(() => import("./ComposerAttachments").then((m) => m.ComposerAttachments), { ssr: false });
+
+// M4.5b: a composer chip opens the New job preview; nothing of it loads until then.
+const NewJobDialog = dynamic(() => import("@/components/jobs/NewJobDialog"), { ssr: false });
 
 // M3a: shown only in long threads; its own chunk with its strings.
 const SummaryNote = dynamic(() => import("./PrivacyNotes").then((m) => m.SummaryNote), { ssr: false });
@@ -58,10 +62,13 @@ function useAwayFromLatest(sentinel: React.RefObject<HTMLDivElement | null>) {
 export function ChatScreen({
   current,
   privateDefault = false,
+  chips = [],
 }: {
   current: ThreadResponse | null;
   /** Settings → Privacy: new chats start with Private on. */
   privateDefault?: boolean;
+  /** M4.5b: pack workflows that can start from the composer text (projects with the pack on). */
+  chips?: PackChip[];
 }) {
   const { push } = useToast();
   const phone = useMedia("(max-width: 639px)");
@@ -80,6 +87,7 @@ export function ChatScreen({
   const threadRef = React.useRef<ChatThread | null>(current?.thread ?? null);
   const tempTouched = React.useRef(false);
   const att = useAttachments({ estimateFor: { text, target, private: privateOn || !!thread?.private } });
+  const [chipJob, setChipJob] = React.useState<PackChip | null>(null);
 
   React.useEffect(() => {
     threadRef.current = thread;
@@ -505,6 +513,11 @@ export function ChatScreen({
             tempTouched.current = true;
             setTemperature(v);
           }}
+          chipsSlot={
+            chips.length > 0 && !phone ? (
+              <ChipButtons chips={chips} text={text} privateOn={privateOn || threadPrivate} onPick={setChipJob} />
+            ) : null
+          }
           targetSlot={
             <TargetPicker
               value={target}
@@ -517,9 +530,48 @@ export function ChatScreen({
           }
         />
         </div>
+        {chipJob && (
+          <NewJobDialog
+            open
+            onOpenChange={(o) => !o && setChipJob(null)}
+            initialPrompt={text.trim()}
+            initialFlow={chipJob.flow}
+            initialProject={(chipJob.projects.find((p) => !p.private) ?? chipJob.projects[0]).id}
+          />
+        )}
         {/* Room the "Why this?" popover can claim below the last reply (WhyPopoverImpl). */}
         <div id="chat-spacer" aria-hidden className="h-0" />
       </section>
     </div>
+  );
+}
+
+/** M4.5b: "Propose a change" and other pack chips, once there is text. Plain markup: the New job dialog loads
+ * only when one is clicked. A private chat can't become a job (its text would reach a coding agent): the chip
+ * stays visible, disabled, and says so. */
+function ChipButtons({ chips, text, privateOn, onPick }: { chips: PackChip[]; text: string; privateOn: boolean; onPick: (c: PackChip) => void }) {
+  if (!text.trim()) return null; // nothing to propose yet: the composer stays as it was
+  const why = privateOn ? tChat("chip.private") : null;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-2">
+      {chips.map((c) => (
+        <button
+          key={c.id}
+          type="button"
+          disabled={!!why}
+          aria-describedby={why ? `chip-why-${c.id}` : undefined}
+          data-tip={why ?? tChat("chip.help")}
+          onClick={() => onPick(c)}
+          className="inline-flex min-h-6 items-center gap-1 rounded-chip border border-hairline bg-glass-strong px-2.5 text-[0.75rem] font-semibold hover:bg-pill-active disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          <FileSignature aria-hidden className="size-3.5 text-accent-strong" /> {c.label}
+        </button>
+      ))}
+      {why && (
+        <span id={`chip-why-${chips[0].id}`} className="sr-only">
+          {why}
+        </span>
+      )}
+    </span>
   );
 }

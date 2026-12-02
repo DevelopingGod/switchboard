@@ -9,8 +9,10 @@ import type {
   JobLogLine,
   JobPreview,
   JobStatus,
+  JobTests,
   JobView,
   ProjectRow,
+  ProjectTests,
   ProjectWorktrees,
   AccountsResponse,
   OverflowSettings,
@@ -18,6 +20,7 @@ import type {
   UsageWindowView,
 } from "../router-types";
 import type { Result } from "./router";
+import type { JobPhase, ProposalCardData } from "../packs-types";
 import { JOBS_T0, nowIso } from "./fixture-clock";
 
 /**
@@ -169,6 +172,70 @@ const JOB_PACKS: NonNullable<JobView["packs"]> = {
     graphify: { name: "graphify", version: "0.9.115", owned: ["graphify-out", ".claude/skills/graphify", ".claude/settings.json"], artifacts: [], edits: [{ path: "AGENTS.md", kind: "modified" }], graph_stats: { nodes: 1284 } },
   },
 };
+// M4.5b (ADR 0023): each step on its own agent, and why — the router's "Why this?" sentences.
+const PHASE_ROWS: [string, string, string, string, string][] = [
+  ["propose", "Propose", "claude-code", "planner", "planner: Claude Code → Codex → OpenCode; Codex skipped (OpenSpec isn't set up for Codex in this project), Claude Code was available. Set in config/packs.yaml (roles.planner)."],
+  ["apply", "Apply", "opencode", "coder", "coder: Codex → Claude Code → OpenCode; Codex skipped (OpenSpec isn't set up for Codex in this project), Claude Code skipped (Claude's 5-hour window is at 91%), OpenCode was available. Set in config/packs.yaml (roles.coder)."],
+  ["archive", "Archive", "opencode", "cheapest", "cheapest: OpenCode → Codex → Claude Code; OpenCode was available. Set in config/packs.yaml (roles.cheapest)."],
+];
+const LABEL: Record<string, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode" };
+const ORDER: Record<string, string[]> = { planner: ["claude-code", "codex", "opencode"], coder: ["codex", "claude-code", "opencode"], cheapest: ["opencode", "codex", "claude-code"] };
+const PHASES = (done: number): JobPhase[] =>
+  PHASE_ROWS.map(([step, label, agent, role, why], i) => ({
+    step,
+    label,
+    agent: i < done ? agent : null,
+    agent_label: i < done ? LABEL[agent] : null,
+    role: i < done ? role : null,
+    source: i < done ? "config" : null,
+    order: i < done ? ORDER[role].map((id) => ({ id, label: LABEL[id] })) : [],
+    why: i < done ? why : null,
+  }));
+const CHANGE_DIR = "openspec/changes/rename-settings-module/";
+// M4.5b (ADR 0024): the agent said the tests pass; Switchboard's own run says one failed.
+const TESTS_MISMATCH: JobTests = {
+  state: "done",
+  status: "failed",
+  exit_code: 1,
+  counts: { total: 6, passed: 5, failed: 1, runner: "unittest" },
+  claim: { says: "pass", quote: "All 6 tests pass after the rename.", step: "apply", step_label: "Apply" },
+  mismatch: true,
+  cause: null,
+  deps_changed: [],
+  ro_writes: [],
+  deps: [],
+  isolation: "sandbox",
+  isolation_reason: null,
+  network: false,
+  not_run: null,
+  command: "python3 -m unittest",
+  duration_ms: 1840,
+  output: "....F.\n======================================================================\nFAIL: test_loads_defaults (tests.test_config.ConfigTest.test_loads_defaults)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"tests/test_config.py\", line 12, in test_loads_defaults\n    from settings import DEFAULTS\nModuleNotFoundError: No module named 'settings'\n\n----------------------------------------------------------------------\nRan 6 tests in 0.004s\n\nFAILED (failures=1)\n",
+  ran_at: "2026-11-23T08:33:00.000Z",
+};
+const PROPOSAL_CARD = (dir: string, archived = false): ProposalCardData => ({
+  pack: "openspec",
+  change: dir.replace(/\/$/, "").split("/").pop() ?? "change",
+  dir,
+  archived,
+  files: [
+    { path: `${dir}proposal.md`, name: "proposal.md", kind: "proposal", truncated: false, text: "## Why\n\nThe module is called `settings` but holds configuration; new contributors look for `config`.\n\n## What Changes\n\n- Rename `settings.py` to `config.py`\n- Update every import\n- Keep a `settings` shim for one release\n" },
+    { path: `${dir}tasks.md`, name: "tasks.md", kind: "tasks", truncated: false, text: "## 1. Rename\n- [x] 1.1 Move settings.py to config.py\n- [x] 1.2 Update imports\n## 2. Compatibility\n- [ ] 2.1 Add the settings shim\n" },
+    { path: `${dir}specs/config/spec.md`, name: "specs/config/spec.md", kind: "spec", truncated: false, text: "## ADDED Requirements\n\n### Requirement: Configuration module\nThe project SHALL expose its defaults from `config`.\n\n#### Scenario: Import defaults\n- **WHEN** code imports `config.DEFAULTS`\n- **THEN** it gets the defaults\n" },
+  ],
+  tasks: [
+    { text: "1.1 Move settings.py to config.py", done: true, section: "1. Rename" },
+    { text: "1.2 Update imports", done: true, section: "1. Rename" },
+    { text: "2.1 Add the settings shim", done: false, section: "2. Compatibility" },
+  ],
+  done: 2,
+  total: 3,
+});
+const projectTests: Record<number, ProjectTests> = {
+  1: { command: "python3 -m unittest", network: false, suggestion: { command: "python3 -m unittest", why: "found Python test files (test_*.py)" }, checked: true },
+};
+const testsOf = (id: number): ProjectTests => (projectTests[id] ??= { command: null, network: false, suggestion: id === 2 ? { command: "npm test", why: "package.json has a test script" } : null, checked: true });
+
 const SETUP_DIFF = `diff --git a/AGENTS.md b/AGENTS.md
 --- a/AGENTS.md
 +++ b/AGENTS.md
@@ -242,6 +309,11 @@ function events(j: JobView): JobEventRow[] {
     out.push({ id: 12, kind: "done", at: at(j.id + 3), error: null });
   }
   if (j.status === "failed" || j.status === "stopped") out.push({ id: 13, kind: j.status, at: j.finished_at ?? at(j.id + 2), error: j.error });
+  // M4.5b: who took each step and why; the proposal; Switchboard's own test run
+  (j.phases ?? []).filter((ph) => ph.agent).forEach((ph, i) => out.push({ id: 20 + i, kind: "phase_routed", at: at(j.id + 0.2 + i * 0.5), step: ph.step, label: ph.label, agent: ph.agent, why: ph.why }));
+  if (j.packs?.change) out.push({ id: 30, kind: "proposal", at: at(j.id + 0.5), dir: j.packs.change, tasks: 3 });
+  if (j.tests?.state === "done" && j.tests.status !== "not_set") out.push({ id: 31, kind: "tests_ran", at: at(j.id + 2), status: j.tests.status, mismatch: j.tests.mismatch });
+  out.sort((a, b) => a.at.localeCompare(b.at) || a.id - b.id);
   return out;
 }
 
@@ -322,7 +394,10 @@ function seed(): JobsStore {
       // M4.5a: an OpenSpec workflow job, at its last review; graphify set up too.
       flow: "openspec.change",
       flow_step: FLOW_STEP(2),
-      packs: JOB_PACKS,
+      packs: { ...JOB_PACKS, change: CHANGE_DIR },
+      // M4.5b: each step on its own agent; the agent's claim against Switchboard's own run.
+      phases: PHASES(3),
+      tests: TESTS_MISMATCH,
     }),
     job(27, "running", { title: "Add input validation to the CSV importer", phase: "edit", run_id: "run-27-1", plan: PLAN, list_price_usd: 0.088, turns: 6, project_id: 2, project: { id: 2, name: "notes-app", path: "/home/you/code/notes-app" } }),
     job(26, "done", { title: "Add a function subtract(a, b) with tests", agent: "codex", agent_label: "Codex", agent_chain: ["codex"], cost_reported: false, plan: PLAN, result: "Added subtract(a, b) and test_subtract; 2 tests pass.", turns: 14, finished_at: at(29), worktree: "/home/you/.switchboard/worktrees/mathutils/job-26" }),
@@ -432,6 +507,15 @@ function previewOf(b: Record<string, unknown>): JobPreview | string {
     if (later.length) steps.push(`If ${who} can't start, ${later.join(", then ")} takes the job instead (only before it starts).`);
     steps.push("Nothing is pushed. To use the work, review and merge the branch yourself.");
   }
+  const flow = typeof b.flow === "string" && b.flow ? b.flow : null;
+  const t = testsOf(p.id);
+  if (chosen && level >= 1) {
+    steps.splice(
+      steps.length - 2,
+      0,
+      t.command ? `Then Switchboard runs the project's tests itself (${t.command}) on a throwaway copy, ${t.network ? "with network (you allowed it), " : "with no network, "}and shows the result next to what the agent said.` : "Switchboard won't run the tests itself: this project has no test command (Settings → Projects).",
+    );
+  }
   const problem = level === 3 && b.budget_list_usd === undefined ? "Level 3 needs a budget for this job" : chosen ? null : "No agent can take this job now: " + rows.map((r) => `${r.label}: ${r.reason}`).join("; ");
   return {
     ok: !problem,
@@ -452,6 +536,8 @@ function previewOf(b: Record<string, unknown>): JobPreview | string {
     paid: false,
     paid_budget_usd: null,
     overflow: { ready: overflow.enabled && !!overflow.model, left_usd: overflow.left_usd, model: overflow.model },
+    phases: flow ? PHASES(3).map((ph) => (ph.step === "apply" ? { ...ph, agent: "opencode", agent_label: "OpenCode" } : ph)) : null,
+    tests: { command: t.command, network: t.network },
   };
 }
 
@@ -666,7 +752,7 @@ export function handleJobs<T>(method: string, path: string, body: unknown): Resu
     });
     if (typeof b.flow === "string" && b.flow) {
       // M4.5a (fixture): a workflow job lands at its first review, as after the Propose step.
-      Object.assign(j, { flow: b.flow, flow_step: FLOW_STEP(0), status: "needs_approval", gate: "step", phase: "edit", started_at: j.created_at, worktree: `/home/you/.switchboard/worktrees/${pr.name}/job-${j.id}`, branch: `switchboard/job-${j.id}`, packs: { ...JOB_PACKS, graphify: { eligible: false, used: false, reason: "the project is below the Auto threshold" } } });
+      Object.assign(j, { flow: b.flow, flow_step: FLOW_STEP(0), status: "needs_approval", gate: "step", phase: "edit", started_at: j.created_at, worktree: `/home/you/.switchboard/worktrees/${pr.name}/job-${j.id}`, branch: `switchboard/job-${j.id}`, packs: { ...JOB_PACKS, change: "openspec/changes/add-multiply/", graphify: { eligible: false, used: false, reason: "the project is below the Auto threshold" } }, phases: PHASES(1), agent: "claude-code", agent_label: "Claude Code" });
     }
     if (j.prompt.includes("[fixture:limit]")) {
       // Test trigger (fixture data only): the far-reset question, as when a reset is more than 12 h away.
@@ -694,10 +780,26 @@ export function handleJobs<T>(method: string, path: string, body: unknown): Resu
     else if (j.gate === "plan") Object.assign(j, { status: "running", gate: null, phase: "edit", run_id: `run-${j.id}-1` });
     else if (j.gate === "step") {
       const next = (j.flow_step?.index ?? 0) + 1;
-      Object.assign(j, next >= 2 ? { gate: "diff", flow_step: FLOW_STEP(2) } : { flow_step: FLOW_STEP(next) });
+      Object.assign(j, next >= 2 ? { gate: "diff", flow_step: FLOW_STEP(2), phases: PHASES(3), tests: { ...TESTS_MISMATCH } } : { flow_step: FLOW_STEP(next), phases: PHASES(next + 1) });
     }
     else Object.assign(j, { status: "done", finished_at: nowIso(), result: j.result ?? "Approved." });
     j.updated_at = nowIso();
+    return ok(j);
+  }
+  m = p.match(/^\/jobs\/(\d+)\/proposal-card$/);
+  if (m && method === "GET") {
+    const j = find(m[1]);
+    if (!j || !j.flow) return fail(404, "This job doesn't follow a workflow");
+    if (!j.packs?.change || !j.worktree) return fail(404, "No proposal yet");
+    return ok(PROPOSAL_CARD(j.packs.change));
+  }
+  m = p.match(/^\/jobs\/(\d+)\/tests$/);
+  if (m && method === "POST") {
+    const j = find(m[1]);
+    if (!j) return fail(404, "no such job");
+    if (j.status !== "needs_approval" || j.gate !== "diff") return fail(409, "Tests can be run again only while the changes wait for your review");
+    // Fixture: the run is done at once (the router polls hostprobe and updates the job).
+    j.tests = { ...(j.tests ?? TESTS_MISMATCH), state: "done", ran_at: nowIso() };
     return ok(j);
   }
   m = p.match(/^\/jobs\/(\d+)\/diff$/);
@@ -822,6 +924,22 @@ export function handleJobs<T>(method: string, path: string, body: unknown): Resu
     const row = project(s.nextProject++, name, path);
     s.projects.push(row);
     return ok(row);
+  }
+  m = p.match(/^\/projects\/(\d+)\/tests$/);
+  if (m) {
+    const id = Number(m[1]);
+    if (!s.projects.some((x) => x.id === id)) return fail(404, "no such project");
+    const t = testsOf(id);
+    if (method === "PUT") {
+      if ("command" in b) {
+        const cmd = b.command == null ? "" : String(b.command).trim();
+        if (/[|&;<>$`]/.test(cmd)) return fail(400, "Use one command, without pipes, `&&`, `;`, `$` or redirects (it runs without a shell). Put more steps in a script, or in package.json's test script");
+        t.command = cmd || null;
+      }
+      if (typeof b.network === "boolean") t.network = b.network;
+      return ok({ command: t.command, network: t.network });
+    }
+    return ok(t);
   }
   m = p.match(/^\/projects\/(\d+)(?:\/(worktrees|cleanup))?$/);
   if (m) {

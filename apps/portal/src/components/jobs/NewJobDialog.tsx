@@ -32,6 +32,8 @@ export interface NewJobDialogProps {
   initialProject?: number;
   initialAgents?: string[];
   initialAutonomy?: number;
+  /** M4.5b: a composer chip — start with this workflow chosen (kept when the project can run it). */
+  initialFlow?: string;
 }
 
 type Err = { code?: string; detail?: string | null; text: string };
@@ -57,6 +59,7 @@ export default function NewJobDialog({
   initialProject,
   initialAgents,
   initialAutonomy,
+  initialFlow,
 }: NewJobDialogProps) {
   const router = useRouter();
   const { push } = useToast();
@@ -79,7 +82,7 @@ export default function NewJobDialog({
   const [error, setError] = React.useState<Err | null>(null);
   // M4.5a: pack workflows this project can run (OpenSpec: propose → apply → archive), and the chosen one.
   const [flows, setFlows] = React.useState<{ id: string; label: string; steps: string[]; hosts: string[] }[]>([]);
-  const [flow, setFlow] = React.useState("");
+  const [flow, setFlow] = React.useState(initialFlow ?? "");
 
   React.useEffect(() => {
     if (!project) return;
@@ -224,6 +227,23 @@ export default function NewJobDialog({
                   ))}
                 </ol>
               )}
+              {/* M4.5b (ADR 0023): each workflow step's agent, chosen when the step starts, and why. */}
+              {preview.phases && preview.phases.length > 0 && (
+                <div className="grid gap-1.5 text-sm">
+                  <p className="font-semibold">{tPacks("job.previewPhases")}</p>
+                  <ul className="grid gap-1.5" data-testid="preview-phases">
+                    {preview.phases.map((ph) => (
+                      <li key={ph.step} className="surface-strong grid gap-0.5 rounded-control px-3 py-2">
+                        <span className="font-semibold">{tPacks("job.phaseAgent", { step: ph.label, agent: ph.agent_label ?? "—" })}</span>
+                        {ph.why && <span className="text-[0.8125rem] text-ink-muted">{ph.why}</span>}
+                      </li>
+                    ))}
+                  </ul>
+                  <Link href="/settings/projects" className="w-fit text-[0.8125rem] font-semibold text-accent-strong underline underline-offset-2">
+                    {tPacks("job.previewChange")}
+                  </Link>
+                </div>
+              )}
               {preview.agents.some((a) => a.reason) && (
                 <ul className="grid gap-1 text-[0.8125rem] text-ink-muted">
                   {preview.agents
@@ -355,6 +375,9 @@ export default function NewJobDialog({
               </div>
             )}
 
+            {flow ? (
+              <p className="text-sm text-ink-muted">{tPacks("job.previewPhases")} {tPacks("job.previewChange")}.</p>
+            ) : (
             <fieldset className="grid gap-2">
               <legend className="text-sm font-semibold">{tJobs("run.agents")}</legend>
               <p className="text-[0.8125rem] text-ink-muted">{tJobs("run.agentsHelp")}</p>
@@ -400,6 +423,7 @@ export default function NewJobDialog({
                 </label>
               )}
             </fieldset>
+            )}
 
             <div className="grid items-center gap-4 sm:grid-cols-[auto_minmax(0,1fr)]">
               <Dial

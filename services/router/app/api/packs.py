@@ -349,6 +349,14 @@ def _routes_json(p: Project, pid: str, entry: dict[str, Any]) -> dict[str, Any] 
     if pack is None or not pack.flows:
         return None
     reg = load_agents()
+    hosts = entry.get("hosts") or []
+    # Agents a step may be pinned to here (the router checks again on save): set up for the pack, never paid
+    # overflow, local only in a private project.
+    choices = [
+        {"id": a.id, "label": a.label}
+        for a in reg.agents.values()
+        if not a.paid and a.runnable and packs.host_of(a.cli) in hosts and (a.local or not p.private)
+    ]
     out: dict[str, Any] = {}
     for flow in pack.flows:
         key = f"{pack.id}.{flow.id}"
@@ -359,6 +367,7 @@ def _routes_json(p: Project, pid: str, entry: dict[str, Any]) -> dict[str, Any] 
                 "role": auto.role,
                 "pinned": (entry.get("routes") or {}).get(f"{flow.id}.{st.id}"),
                 "auto": [{"id": a, "label": reg.label(a)} for a in auto.candidates],
+                "choices": choices,
             }
     return out
 

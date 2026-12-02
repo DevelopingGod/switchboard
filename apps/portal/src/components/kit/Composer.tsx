@@ -59,6 +59,8 @@ export interface ComposerProps {
   attachSlot?: React.ReactNode;
   hasFiles?: boolean;
   filesBusy?: boolean;
+  /** M4.5b: composer chips (Chat: "Propose a change" starts a pack workflow job from the text). */
+  chipsSlot?: React.ReactNode;
 }
 
 /** The one large glass composer. Text sits on a near-opaque inner surface. */
@@ -87,6 +89,7 @@ export function Composer({
   attachSlot,
   hasFiles = false,
   filesBusy = false,
+  chipsSlot,
 }: ComposerProps) {
   const { mode } = usePrefs();
   const [inner, setInner] = React.useState(defaultValue);
@@ -207,6 +210,8 @@ export function Composer({
         <label htmlFor={`${ids}-msg`} className={cn("label block", compact ? "mb-1" : "mb-2")}>
           {t("composer.label")}
         </label>
+        {/* In the label row, out of the flow: a chip appearing as you type never moves the composer. */}
+        {chipsSlot && <div className={cn("absolute right-3 flex gap-1.5", compact ? "top-1.5" : "top-2.5")}>{chipsSlot}</div>}
         {busy ? (
           <div aria-hidden className="grid gap-2 py-1">
             <Skeleton className="h-4 w-11/12" />

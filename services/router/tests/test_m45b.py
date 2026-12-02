@@ -167,6 +167,7 @@ async def test_a_pinned_step_and_its_validation(client, hfakes, session):
         "codex",
         "claude-code",
     ]  # Auto, not the pin
+    assert [a["id"] for a in st["steps"]["change.apply"]["choices"]] == ["claude-code", "codex"]
     project = await session.get(Project, pid)
     plan = packs.phase_plan(project, "openspec.change", "apply", load_agents(), [])
     assert (plan.source, plan.candidates) == ("project", ("claude-code",))

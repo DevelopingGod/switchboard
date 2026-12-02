@@ -129,6 +129,13 @@ export const jobsStrings = {
     local_key: "Gave the agent a key for your local model only, just for this run.",
     local_key_revoked: "Took that key back.",
     became_private: "This project became private, so the job stopped here.",
+    // M4.5b: workflow steps on their own agents, the proposal, and Switchboard's own test runs
+    phase_routed: "{step} step went to {agent}. {why}",
+    phase_none: "No agent could take the {step} step. {why}",
+    proposal: "The proposal is in {dir} ({n} tasks).",
+    tests_started: "Switchboard started the tests: {command}.",
+    tests_ran: "Switchboard's test run: {status}.",
+    tests_ran_mismatch: "Switchboard's test run: {status}, which isn't what the agent said.",
     other: "{kind}",
   },
   log: {
