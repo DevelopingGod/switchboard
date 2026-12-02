@@ -1122,10 +1122,10 @@ note (level 3 → v1.1). graphify's AI pass moved to v1.1 (commit 0, with the ro
   The first job failed at once because Paperclip starts the launcher with the agent's `HOME`. Fixed (the account's
   home comes from the password database), with a regression test.
 - **Checks**:
-  - router: pytest (affected 102 + full suite), ruff;
+  - router: full pytest (603), ruff;
   - hostprobe: 139 unittest, ruff;
-  - portal: tsc, eslint, vitest 119, the affected Playwright specs, 6 visual baselines (agents, connections,
-    status × 2 themes; repeat-each 5 clean), console guard, bundle secrets;
+  - portal: tsc, eslint, vitest 119, the full Playwright suite once (520), 6 visual baselines (agents,
+    connections, status × 2 themes; repeat-each 5 clean), console guard, bundle secrets;
   - JS budget: every route ≤ 193.4 KB;
   - Lighthouse, 3 runs × 2 themes on /connections, /status and /jobs/agents: perf 98–100, a11y 100,
     best-practices 100, CLS 0;
