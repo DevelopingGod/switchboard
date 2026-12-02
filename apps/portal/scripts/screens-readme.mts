@@ -125,6 +125,33 @@ const shots: Record<string, { path: string; clock?: Date; act?: (p: Page) => Pro
       await p.getByRole("region", { name: "Workflow packs" }).evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 70));
     },
   },
+  // M4.5b: an OpenSpec job at the propose gate with its proposal card (started here, on the fixture server),
+  // and the "Propose a change" chip in chat.
+  "job-proposal": {
+    path: "/jobs",
+    clock: JOBS_NOW,
+    act: async (p) => {
+      await p.getByRole("button", { name: "New job" }).first().click();
+      const dlg = p.getByRole("dialog");
+      await dlg.getByLabel("Task").fill("Rename the settings module to config");
+      await dlg.getByLabel("Workflow").selectOption({ label: "OpenSpec: propose → apply → archive" });
+      await dlg.getByRole("button", { name: /Review/ }).click();
+      await dlg.getByTestId("preview-phases").waitFor();
+      await dlg.getByRole("button", { name: /Start/ }).click();
+      await p.waitForURL(/\/jobs\/\d+/);
+      const card = p.getByTestId("proposal-card");
+      await card.getByText("2 of 3 done").waitFor();
+      await p.getByRole("button", { name: "Dismiss notification" }).click(); // the "Job N started" toast
+      await card.evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 220));
+    },
+  },
+  "chat-chip": {
+    path: "/chat",
+    act: async (p) => {
+      await p.getByLabel("Message").fill("Add a function power(a, b) to mathutils, with tests");
+      await p.getByRole("button", { name: "Propose a change" }).waitFor();
+    },
+  },
   "wizard-goals": { path: "/welcome?step=2" },
   "wizard-connect": { path: "/welcome?step=3" },
 };

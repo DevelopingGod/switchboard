@@ -26,7 +26,7 @@
 | M4.5a Workflow packs foundation | ✅ Done (PR in review) | m45a | Opus 5.5 | Registry + locks, pack store (read-only, re-hashed before use), installer via hostprobe, per-project pack settings, worktree-only setup, OpenSpec propose → apply → archive as one job, graphify auto-pack with holdout, cached tokens, export warning; ADRs 0018/0019; see M4.5a outcome |
 | M4.5a-2 Private projects + local agent | ✅ Done (PR in review) | m45a2 | Opus 5, high | Private project switch enforced in the router before every run, `opencode-local` (probed, capped, state in the worktree), a context window for every local alias, three carry-overs fixed at the cause; ADRs 0020/0021; see M4.5a-2 outcome |
 | M4.5a-3 Enforced sandbox for `opencode-local` | ✅ Done (PR in review) | m45a3 | Opus 5.5 | Spike gate passed (the stall was ripgrep; OpenCode does fetch from npm). Kernel-enforced sandbox: namespaces, a read-only filesystem with host sockets and Windows drives hidden, a relay that passes only model calls signed with the run's key; ripgrep as a hash-locked tool pack; self-test, Status row, doctor lines; live proof 6 of 6 escapes blocked; ADR 0022, ADR 0021 corrected; see M4.5a-3 outcome |
-| M4.5b Workflow packs: routing and UI | ⏳ | — | — | Phase routing (`pack_routes`), proposal cards (artifacts view), composer chips, project presets; **the diff review shows the tests Switchboard ran, not the agent's claim** (added 2026-11-29). gstack and the extra packs moved to v1.1 |
+| M4.5b Workflow routing and honest results | ✅ Done (PR in review) | m45b | Opus 5.5 | Each OpenSpec step on its own agent from ordered role lists (pin per project), "Why this?" names the list; Switchboard runs the tests itself in a sandboxed throwaway copy and shows the result next to the agent's claim (never gates); proposal cards; "Propose a change" chat chip; ADRs 0023/0024; project presets → v1.1; see M4.5b outcome |
 | M5 Studio | ⏳ | — | — | Images local and cloud, video through a paid opt-in, honest labels |
 | M5.5 Content Studio | ⏳ | — | — | Drafts, voice profiles, media pairing, export; no auto-posting |
 | M6 Metrics | ✅ Merged | m6 / #14 | Opus 5.5 | One costs table deduped by LiteLLM call id, 15-minute rollups via triggers, `/metrics` Simple + Pro, honest net savings with Subscriptions, SVG charts (ADR 0011), CSV export, Agents No cap; see M6 outcome |
@@ -785,6 +785,7 @@ Ideas that arrive after this roadmap was set. Additions only; nothing here is sc
     `config/packs.yaml`; a private project uses the local alias only. Extraction only: keep `--no-label`, since
     community naming is a second LLM step. Turning the pass on starts a new graphify measuring round (ADR 0019).
 - **gstack and the extra packs** (gstack, Spec Kit, Superpowers, BMAD, the community index), moved from M4.5b.
+- **Project presets** (SPEC §8a.2: Light / Ship-fast / Strict when a repo is added), moved from M4.5b on 2026-12-02.
 - **M6.7 Local compute optimizer** (multi-GPU including an AMD iGPU, the GPU/RAM split, a fit advisor, tuning; see
   Future).
 - **Autonomy level 3 and the per-job Docker sandbox** (ADR 0010), moved from M7. Level 3 stays off, with its
@@ -1168,3 +1169,78 @@ note (level 3 → v1.1). graphify's AI pass moved to v1.1 (commit 0, with the ro
   Private switch was turned on for the proof and **turned back off**.
 - The spike's `~/.cache/switchboard-m45a3-spike` and its LiteLLM key `sb-spike-m45a3` were removed; no `sb-` key
   is left in LiteLLM.
+
+## M4.5b outcome
+
+Branch `m45b`, v0.13.0. Guide: [docs/m45b.md](m45b.md). Decisions: [ADR 0023](adr/0023-phase-routing-role-lists.md)
+(phase routing from ordered role lists in `config/packs.yaml`) and [ADR 0024](adr/0024-switchboard-runs-the-tests.md)
+(Switchboard runs the tests itself). SPEC §8a gained "Implemented in M4.5b" with two stated deviations. Project
+presets moved to the v1.1 list.
+
+- **Each OpenSpec step runs on its own agent.**
+  - `roles` (`planner`, `coder`, `cheapest`, each an ordered agent list) and `phase_routes` live in
+    `config/packs.yaml`. A project can pin an agent per step in Settings → Projects.
+  - The agent is chosen at the start of every step, through `agent_check` and the quota guard. If every candidate
+    is waiting on a usage window, the job waits for the reset. A private project keeps only local agents.
+  - A `phase_routed` event stores the order and every skip. "Why this?" on the job page and in the New job preview
+    names the list in its order.
+  - The apply and archive steps are told the change folder (`{change_dir}`), so an agent that didn't write the
+    proposal knows which one to apply. Pack setup covers every step's host up front.
+- **Switchboard runs the tests itself.**
+  - The command is suggested from the repo (`config/tests.yaml` `detect:`) and saved only when you confirm it.
+  - hostprobe copies the worktree's tracked and new files to `~/.switchboard/tests/` and attaches `node_modules` and
+    `.venv`: as an overlay where unprivileged overlayfs works (it does here), read-only otherwise.
+  - The command runs with no shell through the launcher's new `no-network` mode (or `files-only` for a project that
+    allows the network), with a minimal environment and a timeout. The copy is then deleted.
+  - The review shows the result next to the agent's claim (from every run, preferring apply, naming the step). A
+    mismatch gets a warning border, an icon and a sentence. A changed dependency file or a write into a read-only
+    dependency folder gets its own sentence instead of a mismatch.
+  - It never approves or rejects. Migration 0014 adds `projects.tests`, `jobs.tests` and `jobs.phases`.
+- **Proposal cards** at the propose gate and on a Proposal tab. `cards:` in `pack.yaml` names the files, and
+  hostprobe reads only those, size-capped.
+- **"Propose a change" chip** in the chat composer. It opens the New job preview with the text as the task and the
+  OpenSpec workflow chosen, and is disabled with the reason in a private chat. `/chat` stays at 184.1 KB.
+- **Live proof** (playground; details in the guide):
+  - job 27 ran propose on Claude Code, apply on Codex and archive on OpenCode, each with its "Why this?"; the card
+    was at the propose gate; Switchboard's run passed 5 of 5; committed on `switchboard/job-27`;
+  - job 31 (**staged**, `opencode-local`) said "All tests pass." while Switchboard's run had 1 failed of 2, and the
+    review highlighted the mismatch;
+  - job 32 was started from the chat chip and reached the propose gate with its card;
+  - job 29 was the local agent, honest (2 of 2 passed);
+  - job 30 was Claude Code refusing the staged lie. That exposed two claim misreads, both fixed with tests: text in
+    double quotes and curly apostrophes.
+  - Inside the test run, the playground's probe found the network, DNS, Ollama, `docker.sock` and LiteLLM blocked
+    and `~/.bashrc` read-only.
+- **Checks**:
+  - router: full pytest (635), ruff;
+  - hostprobe: 159 unittest, ruff;
+  - portal: tsc, eslint, vitest 119, the full Playwright suite once (527; the two `job-preview` baselines were then
+    updated for the new "runs the tests" line), 8 changed visual baselines with repeat-each 5;
+  - JS budget: every route ≤ 193.5 KB;
+  - Lighthouse, 3 runs × 2 themes on /settings/projects, /jobs/28 and /chat: perf 94–100 (/chat 94–98), a11y 100, best-practices 100, CLS ≤ 0.005;
+  - `docs:check`.
+
+## Carry-over from M4.5b
+
+- **"Request changes" on the proposal card** (SPEC §8a.5) would re-run propose with your note. It isn't built:
+  approve and reject stay the gate's buttons.
+- **A claim is read when its run finishes.** Improving the `claims:` patterns doesn't re-read old jobs. Job 27's
+  stored claim reads "mentioned tests" and job 30's reads as a pass, both from before the fixes. A "re-read" action,
+  or reading at view time, is cheap if it matters.
+- **Tests that need services** (a database, a server) fail in the copy. Starting services per project is v1.1 at
+  the earliest, with the container sandbox.
+- **The test run uses hostprobe's `PATH`**, not your shell's. A tool from `nvm` or `pyenv` may need its full path in
+  the command (TROUBLESHOOTING says so). Worth detecting during M7a install hardening.
+- **Phases can't target a bare model.** That's right for OpenSpec. A future pack with a text-only phase (a review
+  comment) would need a model target as a new pack field.
+- Still open from earlier: see "Carry-over from M4.5a-3" and "Carry-over from M4.5a-2".
+
+### Changes on your machine (outside the repo), M4.5b
+
+- **hostprobe restarted** (new test-run and file-read endpoints); **router image rebuilt** and the container
+  restarted (migration 0014 applied).
+- **`~/.switchboard/tests/`** (0700) holds one copy per running test run, deleted when it ends and swept when
+  hostprobe starts. Empty now.
+- **`~/switchboard-playground`**: test command `python3 -m unittest` saved (network off). Job 27 was committed on
+  `switchboard/job-27` (`30ceb2e`), its worktree kept per the retention setting. Jobs 29–32 were rejected and job 28
+  failed at start. The project is on `main` and not private. No `sb-` key is left in LiteLLM.

@@ -333,6 +333,25 @@ as an unticked item in the diff review. graphify (PyPI `graphifyy`) is the first
 0019). Not yet: phase routing, composer chips, the artifacts view, presets (M4.5b); gstack and the community index (v1.1);
 private projects and `opencode-local` (M4.5a-2); graphify's AI pass (moved to v1.1 on 2026-11-29).
 
+**Implemented in M4.5b** (ADRs 0023, 0024; docs/m45b.md):
+- **Phase routing (item 4).** Each step of a flow runs on its own agent, chosen at the start of that step from
+  ordered role lists. The default is `planner` for propose, `coder` for apply and `cheapest` for archive. It goes
+  through the usual agent, private and quota checks. A project can pin an agent per step in Settings → Projects, and
+  "Why this?" names the list and what happened down it.
+- **Artifacts view (item 5)**: proposal cards at the propose gate and on a Proposal tab.
+- **Composer actions (item 3)**: a "Propose a change" chip that opens the New job preview. It never sends a slash
+  command straight to an agent.
+- **New: Switchboard runs the project's tests itself** in a sandboxed throwaway copy (no network unless the project
+  allows it, nothing installed). The diff review shows the result next to the agent's claim, flags a mismatch, and
+  never approves or rejects.
+
+**Deviations, stated:**
+- The routes live in `config/packs.yaml` (`roles` + `phase_routes`), not in `rules.yaml` `pack_routes` as written
+  above, and they target **agents only**: a phase writes files, which a bare model call can't do.
+- Item 5's "request changes" loop (re-run propose with your note) isn't built. Approve and reject stay the gate's
+  buttons (carry-over).
+- Project presets (item 2) moved to v1.1.
+
 Installer service rules:
 1. Runs install commands in a **sandboxed job** inside WSL with live log streaming to the UI; never as root (M4.5a: never, no approval path; downloads only the lock's URLs, then installs offline).
 2. Shows the exact commands, source URL and pinned version **before** running (one-click confirm).

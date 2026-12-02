@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/DevelopingGod/switchboard?style=flat-square&color=8b8fe8" alt="License: MIT"></a>
-  <a href="VERSION"><img src="https://img.shields.io/badge/version-0.12.0-8b8fe8?style=flat-square" alt="Version 0.12.0"></a>
+  <a href="VERSION"><img src="https://img.shields.io/badge/version-0.13.0-8b8fe8?style=flat-square" alt="Version 0.13.0"></a>
   <a href="https://github.com/DevelopingGod/switchboard/stargazers"><img src="https://img.shields.io/github/stars/DevelopingGod/switchboard?style=flat-square&color=8b8fe8" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/runs_on-Windows_%2B_WSL2-8b8fe8?style=flat-square" alt="Runs on Windows with WSL2 today; Linux coming in M7a, macOS in v1.1">
 </p>
@@ -187,8 +187,25 @@ for a project, a job can run **propose → apply → archive**, and you review e
 program is installed once from a pinned, hashed lock (you read the exact package, version, hash and commands first);
 its files go only into the job's copy of your repo, never into `~/.claude` or `~/.codex`, and are never committed
 unless you tick them. [graphify](https://graphify.com) builds a local code graph for agent jobs on large projects and
-turns itself off where Metrics shows it doesn't save tokens. A different agent per phase, command chips and proposal
-cards are coming in M4.5b; graphify's AI pass in v1.1.
+turns itself off where Metrics shows it doesn't save tokens (its AI pass is coming in v1.1).
+
+**Each OpenSpec step runs on its own agent.**
+- By default, propose goes to the best planner, apply to a coder, and archive to the cheapest. Each is an ordered
+  list in `config/packs.yaml`, and each step can be pinned to one agent in Settings → Projects.
+- The choice is made at the start of each step, with the usual private, usage-window and cap checks.
+- **Why this?** on the job page names the list in its order and why any agent was skipped.
+- At the propose gate you read the proposal as a **card** (why, what changes, the tasks as a checklist, the specs)
+  before approving the next step.
+- In chat, **Propose a change** turns what you typed into a New job preview with the OpenSpec workflow chosen.
+
+**Switchboard runs your tests itself**, rather than taking the agent's word.
+- After the agent's last step, it runs the project's test command (suggested from the repo, confirmed by you). The
+  run happens in a throwaway copy of the job's work, locked down with no network (unless you allow it) and with
+  nothing installed.
+- The diff review shows the real result next to what the agent said and highlights a mismatch. It never approves or
+  rejects for you.
+- If the agent changed a dependency file, the review says the run couldn't install it, instead of showing a bare
+  failure.
 
 **Private projects** (Settings → Projects) go one step further: mark a repository private and everything for it stays
 on this machine. The router refuses every cloud agent and paid overflow before each run, not only when the job is
@@ -216,7 +233,7 @@ whether the lock-down is on, and why not if it isn't.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/shot-job-diff-dusk.webp">
-    <img src="docs/media/shot-job-diff-day.webp" alt="A job waiting for review: Approve and commit or Reject with a note, a line saying changes made by a pack's setup are left out unless you tick them, the changes per file with added lines highlighted, and a side panel with the agent, autonomy, branch name with a copy button and the budget used." width="720">
+    <img src="docs/media/shot-job-diff-day.webp" alt="A job waiting for review. A Tests panel with a warning border: Apply said All 6 tests pass after the rename, Switchboard ran python3 -m unittest: failed, 1 failed, 5 passed of 6, the sentence The agent's words don't match Switchboard's run, ran in a locked-down copy with no network, and a Run tests again button. A side panel shows the agent, autonomy, branch and budget used." width="720">
   </picture>
 </p>
 
@@ -321,9 +338,9 @@ Everything below ships today. Screenshots use fixture data (no real keys, chats 
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/shot-job-diff-dusk.webp">
-        <img src="docs/media/shot-job-diff-day.webp" alt="The changes of a job, per file, with added lines highlighted, an Approve and commit button, and a note that changes made by a pack's setup stay out of the commit unless ticked.">
+        <img src="docs/media/shot-job-diff-day.webp" alt="A job's review: the agent said all tests pass, Switchboard's own run of python3 -m unittest failed 1 of 6, highlighted with a warning border and a sentence saying the two don't match.">
       </picture>
-      <br><sub><b>Review every change.</b> Per-file diffs, the live log, cost (or "cost not reported"), and the branch with plain merge instructions.</sub>
+      <br><sub><b>Review every change, with the real test result.</b> Switchboard runs the tests itself in a locked-down copy and shows the result next to the agent's claim. Per-file diffs, the live log, cost, and the branch with plain merge instructions.</sub>
     </td>
   </tr>
   <tr>
@@ -353,9 +370,25 @@ Everything below ships today. Screenshots use fixture data (no real keys, chats 
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/shot-projects-dusk.webp">
-        <img src="docs/media/shot-projects-day.webp" alt="Settings, Projects: the mathutils project with its job copies and disk use, then a Private project switch, off, explained as everything for this project stays on this machine: only local agents, never a cloud agent or a paid model.">
+        <img src="docs/media/shot-projects-day.webp" alt="Settings, Projects: the mathutils project with its job copies, a Private project switch (off), the Claude account choice, and a Tests section with the test command python3 -m unittest and a Tests may use the network switch, off, saying tests run with no network.">
       </picture>
-      <br><sub><b>Private projects.</b> One switch and nothing about that repository leaves your machine. The router refuses cloud agents and paid models before every run, not just in the UI, and tells you which local agent to use instead.</sub>
+      <br><sub><b>Private projects and tests.</b> One switch and nothing about that repository leaves your machine. Below it, the test command Switchboard runs itself after every job, with the network off unless you allow it.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/shot-job-proposal-dusk.webp">
+        <img src="docs/media/shot-job-proposal-day.webp" alt="An OpenSpec job at the Review this step gate: Claude Code finished Propose, step 1 of 3, and the proposal card add-multiply shows Why, What Changes as a list, Tasks 2 of 3 done with a progress bar and checkboxes, and a collapsed spec file.">
+      </picture>
+      <br><sub><b>Proposal cards.</b> Read an OpenSpec proposal as a card at the propose gate, then approve the next step. Each step runs on its own agent, and Why this? says why.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/shot-chat-chip-dusk.webp">
+        <img src="docs/media/shot-chat-chip-day.webp" alt="The chat composer with the message Add a function power(a, b) to mathutils, with tests, and a Propose a change chip in the corner of the message box.">
+      </picture>
+      <br><sub><b>Propose a change from chat.</b> The chip turns what you typed into a New job preview with the OpenSpec workflow chosen. Nothing starts until you confirm.</sub>
     </td>
   </tr>
 </table>
@@ -445,7 +478,7 @@ through a gateway (see [Privacy](#privacy-and-security)); that is a decision abo
 | ✅ | **M4.5a** Workflow packs foundation | Install spec and review workflows on demand, from the UI: pinned and hashed, set up only inside a job's copy of the project, never committed without your say. OpenSpec runs propose → apply → archive in one job; graphify builds a local code graph for agent jobs on large projects and turns itself off where it doesn't save tokens |
 | ✅ | **M4.5a-2** Private projects and a local agent | Mark a project private and every step stays on your machine: cloud agents and paid models are refused by the router, not just hidden. `opencode-local` runs jobs on your own GPU, with its model checked for real tool calls and its autonomy capped to what a small model can be trusted with |
 | ✅ | **M4.5a-3** A locked-down local agent | Jobs on your own GPU can reach your model gateway and nothing else: no other network address, no other program's sockets, and no writes outside the job's copy of the project, enforced by the kernel |
-| 🔜 | **M4.5b** Workflow packs: routing and UI | A different agent or model per workflow phase, command chips in the composer, proposal cards, project presets, and a diff review that shows the tests Switchboard ran |
+| ✅ | **M4.5b** Workflow routing and honest results | Each OpenSpec step on its own agent from ordered role lists (pin one per project), proposal cards, a Propose a change chip in chat, and a diff review that shows the tests Switchboard ran itself, in a locked-down copy, next to the agent's claim |
 | 🔜 | **M5** Studio | Image generation on your GPU or in the cloud, video as a paid opt-in, cost confirmation and honest labels |
 | 🔜 | **M5.5** Content Studio | Drafts, voice profiles, media pairing, export; it never posts for you |
 | 🔜 | **M6.8** Custom providers and presets | Add any OpenAI-compatible provider, including local servers, with safety checks; presets for Cloudflare, NVIDIA, Ollama Cloud and Antigravity; YAML export and import |
@@ -453,7 +486,7 @@ through a gateway (see [Privacy](#privacy-and-security)); that is a decision abo
 | 🔜 | **M7b** Launch | A GitHub Pages site, a short promo video, a re-recorded demo |
 <!-- roadmap:end -->
 
-This is the full road to v1.0, which ships in December 2026. graphify's AI pass, more workflow packs (gstack and others),
+This is the full road to v1.0, which ships in December 2026. graphify's AI pass, more workflow packs (gstack and others) and project presets,
 the local compute optimizer, full-auto jobs in a container sandbox and macOS are on the
 [v1.1 list](docs/PROGRESS.md#v11-list), where 💡 new ideas go too.
 

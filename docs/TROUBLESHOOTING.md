@@ -204,3 +204,21 @@ Two related messages:
 - **"OpenCode (local model) needs the ripgrep tool pack"**: OpenCode's file search runs ripgrep, and inside the
   lock-down it can't download it. Install ripgrep in Connections → Workflow packs (hash-locked: a 2 MB download, one 5 MB program).
 
+
+## Switchboard couldn't run the tests (M4.5b)
+
+After an agent's last step, Switchboard runs the project's test command itself, in a throwaway copy of the job's
+work, with no network and nothing installed ([ADR 0024](adr/0024-switchboard-runs-the-tests.md)). The diff review
+says what happened. Whatever it says, the decision stays yours: it never approves or rejects a job.
+
+| The review says | Cause | What to do |
+|---|---|---|
+| "No test command for this project" | None is set | Settings → Projects → Tests: use the suggestion or type the command you run yourself |
+| "couldn't start npm (not found or not runnable on this machine)" | The program isn't on hostprobe's `PATH`. The run gets a minimal environment, not your shell's, so a tool from `nvm` or `pyenv` may be missing | Use the full path in the command (e.g. `/home/you/.nvm/versions/node/v22.20.0/bin/npm test`), or a project script |
+| "the project is too big to copy for a test run (over 500 MB)" | The worktree's tracked and new files are over `run.max_copy_mb` | Raise `max_copy_mb` in `config/tests.yaml`, or commit less generated output |
+| "timed out" | The suite ran longer than `run.timeout_s` (600 s) | Raise `timeout_s` in `config/tests.yaml`, or point the command at a faster subset |
+| "The agent added or changed a dependency (…)" | The agent edited `package.json`, a lockfile, `requirements*.txt`, `pyproject.toml` or similar. The run used your existing installs and installs nothing | Install it yourself in the job's copy (or after merging) and run the tests again |
+| "The tests tried to write into node_modules, which Switchboard keeps read-only" | Overlays aren't available here, and the tests write caches into a dependency folder | Point the tool's cache elsewhere (e.g. vitest `cacheDir`), or check `python3 -I services/hostprobe/sandbox.py self-test`: its `tests.overlay` should be `true` |
+| Failures about DNS, connection refused or a missing database | Tests run with no network, and no services are started for them | Turn on "Tests may use the network" for the project if the tests need the internet. Services such as a database aren't started: mark those tests to skip when the service is absent |
+| "Not isolated on this machine (…)" | The sandbox isn't available (see "The local agent isn't locked down" above) | The run still had a minimal environment and a timeout. Fix the cause in the reason to get the full lock-down |
+| "The agent's words don't match Switchboard's run" | The agent said the tests pass, or that it added a test, and the run disagrees | Read the output (Output (last lines)) and the diff before approving. If the agent's words were misread, the run's own result above is still right; report the sentence so the patterns in `config/tests.yaml` `claims:` can be improved |
