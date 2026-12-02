@@ -13,11 +13,11 @@ import urllib.parse
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, fleet, hostprobe_client, jobs
+from app import accounts, fleet, hostprobe_client, jobs, testcheck
 from app.db import get_session
 from app.deps import require_admin
 from app.models import Job, Project
@@ -43,6 +43,14 @@ class ProjectIn(BaseModel):
     name: str | None = Field(default=None, max_length=120)
 
 
+class TestsIn(BaseModel):
+    """M4.5b (ADR 0024): the command Switchboard runs after a job's last run (null turns it off), and whether
+    the tests may use the network (off unless you turn it on)."""
+
+    command: str | None = Field(default=None, max_length=400)
+    network: StrictBool | None = None
+
+
 class PrivateIn(BaseModel):
     """`private` on means everything for this project stays on this machine (ADR 0020). Turning it on
     while cloud jobs are live needs `confirm`, because those jobs are stopped or handed back to you."""
@@ -63,6 +71,7 @@ def project_json(p: Project, active: int = 0, total: int = 0) -> dict[str, Any]:
         "jobs": total,
         "accounts": p.accounts or {},  # M6.5: {cli: account} this project's jobs use (wins over the agent's)
         "private": bool(p.private),  # M4.5a-2 (ADR 0020): local agents and local models only
+        "tests": testcheck.settings_json(p),  # M4.5b (ADR 0024)
     }
 
 
@@ -284,3 +293,35 @@ async def set_private(
         finally:
             await pc.aclose()
     return {**project_json(p), "stopped": stopped, "handed_back": handed_back}
+
+
+@router.get("/projects/{project_id}/tests")
+async def get_tests(project_id: int, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """The project's test command, and a suggestion read from its tracked files (never saved by itself)."""
+    p = await session.get(Project, project_id)
+    if p is None or p.removed_at is not None:
+        raise HTTPException(404, "no such project")
+    globs, reads = testcheck.suggest_patterns()
+    status, res = await hostprobe_client.call(
+        "POST", "/git/files", {"project": p.path, "patterns": globs, "read": reads}, timeout=30
+    )
+    suggestion = None
+    if status == 200:
+        files = {f["path"]: f["text"] for f in res.get("files") or []}
+        suggestion = testcheck.suggest(list(res.get("paths") or []), files)
+    return {**testcheck.settings_json(p), "suggestion": suggestion, "checked": status == 200}
+
+
+@router.put("/projects/{project_id}/tests")
+async def set_tests(
+    project_id: int, body: TestsIn, session: AsyncSession = Depends(get_session)
+) -> dict[str, Any]:
+    p = await session.get(Project, project_id)
+    if p is None or p.removed_at is not None:
+        raise HTTPException(404, "no such project")
+    try:
+        out = testcheck.update(p, body.model_dump(exclude_unset=True))
+    except testcheck.TestSettingsError as e:
+        raise HTTPException(400, str(e)) from e
+    await session.commit()
+    return out

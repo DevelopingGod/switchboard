@@ -1,0 +1,120 @@
+# Switchboard runs the project's tests itself (M4.5b, ADR 0024). Read by the Router API, re-read when the file
+# changes. hostprobe does the running (in a throwaway copy of the job's worktree, inside the sandbox with no
+# network); this file says how, and how to read the result. Nothing here ever approves or rejects a job.
+
+run:
+  timeout_s: 600          # the whole test run; the process group is killed after this
+  max_copy_mb: 500        # a bigger worktree is not copied (the review says "too big to copy")
+  # Git-ignored folders of your main checkout that tests need and a fresh worktree doesn't have. Inside the
+  # sandbox each appears in the copy as an overlay (your files are the read-only lower layer; whatever the
+  # tests write goes to a throwaway layer), or read-only where overlayfs isn't available. Never installed into.
+  link: [node_modules, .venv, venv]
+  # Dependency manifests and lockfiles. If the agent changed one, the review says the run used your existing
+  # installs and couldn't install the change offline, instead of calling a missing package a test failure.
+  dependency_files:
+    - package.json
+    - package-lock.json
+    - npm-shrinkwrap.json
+    - pnpm-lock.yaml
+    - yarn.lock
+    - bun.lockb
+    - "requirements*.txt"
+    - pyproject.toml
+    - setup.py
+    - setup.cfg
+    - poetry.lock
+    - uv.lock
+    - Pipfile
+    - Pipfile.lock
+    - go.mod
+    - go.sum
+    - Cargo.toml
+    - Cargo.lock
+
+# The test command suggested in Settings → Projects (you confirm it; nothing is saved until you do). The first
+# rule whose condition holds in the project's tracked files wins.
+#   files:     any of these globs matches a tracked file (a name without / matches in any folder)
+#   json:      {file, key}: the file's dotted key is a non-empty string (`unless` skips a placeholder)
+#   contains:  {file, text}: the file contains the text
+detect:
+  - command: npm test
+    json: { file: package.json, key: scripts.test, unless: "no test specified" }
+    why: package.json has a test script
+  - command: python3 -m pytest
+    files: [pytest.ini, conftest.py]
+    why: the project has pytest settings
+  - command: python3 -m pytest
+    contains: { file: pyproject.toml, text: "[tool.pytest" }
+    why: pyproject.toml has pytest settings
+  - command: python3 -m unittest
+    files: ["test_*.py", "*_test.py"]
+    why: found Python test files (test_*.py)
+  - command: go test ./...
+    files: [go.mod]
+    why: found go.mod
+  - command: cargo test
+    files: [Cargo.toml]
+    why: found Cargo.toml
+
+# Reading the run's output. The exit code decides passed or failed; these only add numbers and spot "no tests".
+result:
+  # Output that means nothing was tested (pytest and unittest also exit 5 for it).
+  no_tests:
+    - '^NO TESTS RAN'
+    - '^Ran 0 tests'
+    - 'collected 0 items'
+    - 'no tests ran'
+    - 'No test files found'
+    - 'no test files'
+    - 'testing: warning: no tests to run'
+    - 'running 0 tests'
+    - '^Tests:\s+0 total'
+  no_tests_exit_codes: [5]
+  # Counts: each `summary` finds the last summary line of one runner; `items` reads "<n> <word>" or
+  # "<word>=<n>" pairs from it; `total` (optional) gives the total. Words map to passed/failed/errors/skipped.
+  counts:
+    - id: pytest
+      summary: '^=+ (.*\b(?:passed|failed|error|errors|skipped|no tests ran)\b.*) in [\d.]+s'
+      items: '(?P<n>\d+) (?P<word>passed|failed|errors?|skipped|xfailed|xpassed)'
+    - id: unittest
+      total: '^Ran (?P<n>\d+) tests? in'
+      summary: '^(?:OK|FAILED)(?: \((.*)\))?\s*$'
+      items: '(?P<word>failures|errors|skipped|expected failures|unexpected successes)=(?P<n>\d+)'
+    - id: jest
+      summary: '^Tests:\s+(.*\btotal)\s*$'
+      items: '(?P<n>\d+) (?P<word>passed|failed|skipped|todo|total)'
+    - id: vitest
+      summary: '^\s*Tests\s+(.*)$'
+      items: '(?P<n>\d+) (?P<word>passed|failed|skipped|todo)'
+      total: '^\s*Tests\s+.*\((?P<n>\d+)\)\s*$'
+    - id: cargo
+      summary: '^test result: \w+\. (.*)$'
+      items: '(?P<n>\d+) (?P<word>passed|failed|ignored)'
+  words:
+    passed: passed
+    xpassed: passed
+    unexpected successes: passed
+    failed: failed
+    failures: failed
+    error: errors
+    errors: errors
+    skipped: skipped
+    ignored: skipped
+    xfailed: skipped
+    expected failures: skipped
+    todo: skipped
+    total: total
+
+# What the agent said about tests, in its own words: the sentences that mention tests, sorted into what they
+# claim. Checked in this order: fail, none (it says it didn't run them), pass, added. Case-insensitive.
+claims:
+  mention: '\b(?:tests?|testing|specs?|pytest|unittest|vitest|jest|go test|cargo test)\b'
+  fail: ['\btests? (?:fail|failed|failing)\b', '\b[1-9]\d* (?:tests? )?(?:failed|failing|failures?)\b',
+         '\bnot (?:all )?passing\b', '\bstill fail']
+  none: ["\\b(?:didn't|did not|couldn't|could not|unable to|can't|cannot) run\\b", '\bno tests?\b',
+         '\bnot (?:been )?run\b', '\bwithout running\b', '\bskipped (?:the )?tests\b']
+  pass: ['\b(?:all )?(?:the )?tests? (?:pass|passed|passes|are passing|succeed|succeeded|are green|ok)\b',
+         '\b\d+ (?:tests? )?passed\b', '\btests? (?:run|ran) (?:successfully|green)\b', '\bpassing tests\b',
+         '\ball (?:\d+ )?(?:tests|checks) (?:pass|passed|green)\b']
+  added: ['\badded (?:a |an |the |new |\d+ )?(?:unit )?tests?\b', '\btests? (?:added|written|created)\b',
+          '\btest coverage (?:added|for)\b', '\bwrote (?:a |the |new )?tests?\b']

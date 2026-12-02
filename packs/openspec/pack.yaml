@@ -34,6 +34,8 @@ flows:
   - id: change
     label: "OpenSpec: propose → apply → archive"
     summary: The agent writes a proposal you review, implements it after you approve, then archives the change.
+    # M4.5b: each step may run on a different agent (config/packs.yaml `phase_routes`), so a step's task names
+    # the change folder ({change_dir}, read from the worktree after propose) instead of "what you proposed".
     steps:
       - id: propose
         label: Propose
@@ -43,10 +45,20 @@ flows:
       - id: apply
         label: Apply
         skill: openspec-apply-change
+        reports_tests: true
         task: >-
-          Implement the approved change you proposed in the previous step, following its tasks. Run the project's
-          tests if there are any.
+          Implement the approved change in {change_dir}, following its tasks.md and ticking each task as you
+          finish it. It may have been written by another agent: read proposal.md, tasks.md and specs/ first.
+          Run the project's tests if there are any, and say what they printed.
       - id: archive
         label: Archive
         skill: openspec-archive-change
-        task: Archive the change you just implemented, so the specs reflect it. Change nothing else.
+        task: Archive the change in {change_dir}, so the specs reflect it. Change nothing else.
+# M4.5b: the proposal shown as a card at the propose review and on the job page (one change folder).
+cards:
+  dir: "openspec/changes/*/"
+  archive: "openspec/changes/archive/*/"
+  files: [proposal.md, design.md, tasks.md, "specs/**/spec.md"]
+# M4.5b: a chip in the chat composer (shown when a project has this pack on).
+chips:
+  - { id: propose, label: Propose a change, flow: change }

@@ -69,6 +69,28 @@ class Step:
     label: str
     skill: str
     task: str
+    # M4.5b: the step whose own words about tests the review quotes ("Apply step said: …"), ahead of later
+    # steps (archive says nothing about tests, and its silence must not hide what apply claimed).
+    reports_tests: bool = False
+
+
+@dataclass(frozen=True)
+class Cards:
+    """M4.5b: where a pack's proposal lives in the worktree, shown as a card instead of raw files.
+    `dir`/`archive` are globs of one change folder each (`openspec/changes/*/`); `files` are read in it."""
+
+    dir: str
+    archive: str | None
+    files: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Chip:
+    """M4.5b: a composer chip in chat: starts `flow` as a job with the chat text as its task."""
+
+    id: str
+    label: str
+    flow: str
 
 
 @dataclass(frozen=True)
@@ -105,6 +127,8 @@ class Pack:
     auto: str | None = None  # "graph": an automatic pack (ADR 0019)
     note: str | None = None  # told to the agent when the pack is set up
     skill_file: str | None = None  # where a skill's instructions are in the worktree ("{skill}" placeholder)
+    cards: Cards | None = None
+    chips: tuple[Chip, ...] = ()
     lock_problem: str | None = None  # the lock is missing or doesn't match the manifest
 
     @property
@@ -262,12 +286,16 @@ def parse(raw: Any, folder: str) -> Pack:
             sw = f"{fw}.steps[{j}]"
             if not isinstance(s, dict):
                 raise PackError(f"{sw}: a mapping is required")
+            rt = s.get("reports_tests", False)
+            if not isinstance(rt, bool):
+                raise PackError(f"{sw}.reports_tests: true or false")
             steps.append(
                 Step(
                     _str(s, "id", sw) or "",
                     _str(s, "label", sw) or "",
                     _str(s, "skill", sw) or "",
                     _str(s, "task", sw, max_len=1000) or "",
+                    rt,
                 )
             )
         if len(steps) < 1 or len(steps) > 6:
@@ -280,6 +308,32 @@ def parse(raw: Any, folder: str) -> Pack:
                 tuple(steps),
             )
         )
+    cards = None
+    if raw.get("cards") is not None:
+        cw = f"{where}.cards"
+        c = raw["cards"]
+        if not isinstance(c, dict):
+            raise PackError(f"{cw}: a mapping is required")
+        globs = [_str(c, "dir", cw) or "", _str(c, "archive", cw, required=False)]
+        files = _strs(c, "files", cw) if "files" in c else ()
+        for g in [*[x for x in globs if x], *files]:
+            if g.startswith("/") or ".." in g.split("/") or g.startswith((".git", ".switchboard")):
+                raise PackError(f"{cw}: {g!r} must be a path pattern inside the project")
+        for g in [x for x in globs if x]:
+            if not g.endswith("/*/"):
+                raise PackError(f"{cw}: {g!r} must end with /*/ (one folder per change)")
+        if not files:
+            raise PackError(f"{cw}.files: the files a card shows")
+        cards = Cards(globs[0], globs[1], files)
+    chips = []
+    for i, c in enumerate(raw.get("chips") or []):
+        cw = f"{where}.chips[{i}]"
+        if not isinstance(c, dict):
+            raise PackError(f"{cw}: a mapping is required")
+        fid = _str(c, "flow", cw) or ""
+        if not any(isinstance(f, dict) and f.get("id") == fid for f in raw.get("flows") or []):
+            raise PackError(f"{cw}.flow: {fid!r} is not one of this pack's flows")
+        chips.append(Chip(_str(c, "id", cw) or "", _str(c, "label", cw, max_len=40) or "", fid))
     auto = raw.get("auto")
     if auto not in (None, "graph"):
         raise PackError(f"{where}.auto: graph (or leave it out)")
@@ -310,6 +364,8 @@ def parse(raw: Any, folder: str) -> Pack:
         auto=auto,
         note=_str(raw, "note", where, required=False, max_len=1000),
         skill_file=_skill_file(raw, where),
+        cards=cards,
+        chips=tuple(chips),
     )
 
 

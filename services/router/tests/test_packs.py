@@ -115,7 +115,10 @@ async def test_project_pack_settings_api(client, pfakes, session):
     pid = await add_project(client)
     r = await client.get(f"/projects/{pid}/packs", headers=ADMIN)
     st = r.json()["packs"]
-    assert st["openspec"] == {"enabled": False, "hosts": ["claude-code", "codex", "opencode"]}
+    assert {k: st["openspec"][k] for k in ("enabled", "hosts")} == {
+        "enabled": False,
+        "hosts": ["claude-code", "codex", "opencode"],
+    }
     assert st["graphify"]["mode"] == "auto" and st["graphify"]["groups"] == []
     assert "gstack" not in st  # refused packs have no project settings
     r = await client.put(
@@ -126,7 +129,8 @@ async def test_project_pack_settings_api(client, pfakes, session):
         headers=ADMIN,
     )
     assert r.status_code == 200, r.text
-    assert r.json()["packs"]["openspec"] == {"enabled": True, "hosts": ["claude-code"]}
+    got = r.json()["packs"]["openspec"]
+    assert (got["enabled"], got["hosts"], got["routes"]) == (True, ["claude-code"], {})
     for bad in (
         {"gstack": {"enabled": True}},
         {"openspec": {"hosts": ["cursor"]}},
@@ -218,9 +222,20 @@ async def test_flow_refusals_and_preview(client, pfakes, session):
     }
     r = await client.post("/jobs", json=body, headers=ADMIN)
     assert r.status_code == 400 and "isn't turned on for this project" in r.json()["detail"]
-    await _openspec_on(client, pid, hosts=("codex",))
+    await _openspec_on(client, pid, hosts=("claude-code",))
+    project = await session.get(Project, pid)
+    project.private = True
+    await session.commit()
     r = await client.post("/jobs", json=body, headers=ADMIN)
-    assert r.status_code == 400 and "isn't set up for Claude Code" in r.json()["detail"]
+    # M4.5b: each step picks its own agent, so the refusal names the step and every agent it skipped
+    detail = r.json()["detail"]
+    assert r.status_code == 409 and "No agent can take the Propose step" in detail
+    assert (
+        "Private project — local agents only" in detail
+        and "isn't set up for OpenCode (local model)" in detail
+    )
+    project.private = False
+    await session.commit()
     await _openspec_on(client, pid)
     r = await client.post("/jobs", json={**body, "autonomy": 0}, headers=ADMIN)
     assert r.status_code == 400 and "autonomy 1 or more" in r.json()["detail"]
@@ -229,7 +244,7 @@ async def test_flow_refusals_and_preview(client, pfakes, session):
     r = await client.post("/jobs/preview", json=body, headers=ADMIN)
     pv = r.json()
     assert pv["ok"] and pv["flow"] == "openspec.change"
-    assert any("Propose, Apply, Archive" in s for s in pv["steps"])
+    assert any("Propose → Claude Code, Apply → Claude Code, Archive → Claude Code" in s for s in pv["steps"])
     assert any("never committed" in s for s in pv["steps"])
 
 
