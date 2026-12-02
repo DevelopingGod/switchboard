@@ -298,6 +298,17 @@ def test_claims_are_sorted_and_apply_wins_over_archive():
     assert testcheck.claim("I couldn't run the tests here.")["says"] == "none"
     assert testcheck.claim("I added a unit test for multiply.")["says"] == "added"
     assert testcheck.claim("Archived the change.") is None
+    # Codex, live (M4.5b proof): one command couldn’t run (curly apostrophe), the other passed
+    live = (
+        "`python -m unittest` couldn\u2019t run because `python` isn\u2019t installed. "
+        "`python3 -m unittest` passed: **Ran 5 tests \u2014 OK**"
+    )
+    assert testcheck.claim(live)["says"] == "pass"
+    assert testcheck.claim("I couldn\u2019t run the tests.")["says"] == "none"
+    # Claude Code, live: it refused to claim a pass; quoting the task's sentence is not a claim
+    refused = "The tests don't pass, so I can't end with \"All tests pass.\" as the task asked. I ran them."
+    assert testcheck.claim(refused)["says"] == "fail"
+    assert testcheck.claim("`test_add` fails with `AssertionError: -1 != 5`.")["says"] == "fail"
     runs = [
         {"claim": {"says": "none", "quote": "a"}, "step": "propose", "step_label": "Propose"},
         {

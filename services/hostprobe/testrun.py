@@ -320,7 +320,7 @@ def run(
             "--",
             *argv,
         ]
-        result["isolation"] = mode
+        result["isolation"] = "sandbox"  # the network setting is reported on its own (`network`)
     else:
         full = list(argv)
         result["isolation_reason"] = (

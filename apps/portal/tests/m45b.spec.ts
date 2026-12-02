@@ -29,7 +29,7 @@ test.describe("Settings → Projects", () => {
     const card = projectCard(page, "notes-app");
     const tests = card.getByRole("region", { name: "Tests" });
     await expect(tests).toContainText("No test command: Switchboard won't run the tests.");
-    await expect(tests).toContainText("Suggested: npm test (package.json has a test script)");
+    await expect(tests).toContainText("Suggested: npm test — package.json has a test script");
     await tests.getByRole("button", { name: "Use this" }).click();
     await expect(tests.getByLabel("Test command")).toHaveValue("npm test");
     await expect(tests).not.toContainText("Suggested:");

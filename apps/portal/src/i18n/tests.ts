@@ -9,7 +9,7 @@ export const testsStrings = {
     command: "Test command",
     placeholder: "e.g. npm test",
     help: "One command, no pipes or &&. It runs without a shell, with your existing installs and nothing installed.",
-    suggested: "Suggested: {command} ({why})",
+    suggested: "Suggested: {command} — {why}",
     useThis: "Use this",
     noSuggestion: "No test command found in this project's files. Enter one if it has tests.",
     unchecked: "Couldn't read the project's files to suggest a command.",

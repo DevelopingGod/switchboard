@@ -213,10 +213,10 @@ class Sandboxed(Base):
         self.addCleanup(srv.close)
         probe = f"import socket; socket.create_connection(('127.0.0.1', {port}), 3); print('REACHED')"
         r = self.repo.run(argv=["python3", "-c", probe])
-        self.assertEqual(r["isolation"], "no-network")
+        self.assertEqual((r["isolation"], r["network"]), ("sandbox", False))
         self.assertNotIn("REACHED", r["output"])
         r = self.repo.run(argv=["python3", "-c", probe], network=True)
-        self.assertEqual(r["isolation"], "files-only")
+        self.assertEqual((r["isolation"], r["network"]), ("sandbox", True))
         self.assertIn("REACHED", r["output"])
 
     def test_files_outside_the_copy_are_read_only(self):

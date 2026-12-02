@@ -81,7 +81,7 @@ export function TestResult({ job, canRerun, onJob }: { job: JobView; canRerun: b
       {!running && t.cause === "deps_changed" && <p className="text-ink">{tTests("review.depsChanged", { files: (t.deps_changed ?? []).join(", ") })}</p>}
       {!running && t.cause === "read_only_deps" && <p className="text-ink">{tTests("review.readOnly", { folders: (t.ro_writes ?? []).join(", ") })}</p>}
       {!running && t.not_run && <p className="text-ink">{t.not_run}</p>}
-      {!running && status !== "not_set" && t.isolation && (
+      {!running && status !== "not_set" && t.isolation && ["sandbox", "network-only", "none"].includes(t.isolation) && (
         <p className="text-[0.8125rem] text-ink-muted">{tTests(`review.isolation.${t.isolation}`, { network, reason: t.isolation_reason ?? "" })}</p>
       )}
       {!running && t.output && (

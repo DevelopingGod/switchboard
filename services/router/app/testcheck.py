@@ -121,7 +121,7 @@ def parse(raw: Any) -> TestsConfig:
     cl = raw.get("claims") or {}
     rules = tuple(
         (k, tuple(_re(p, f"claims.{k}", re.I) for p in strs(cl.get(k) or [], f"claims.{k}")))
-        for k in ("fail", "none", "pass", "added")
+        for k in ("fail", "pass", "none", "added")
     )
     codes = res.get("no_tests_exit_codes", [5])
     if not isinstance(codes, list) or not all(isinstance(c, int) and not isinstance(c, bool) for c in codes):
@@ -248,6 +248,8 @@ def suggest_patterns(cfg: TestsConfig | None = None) -> tuple[list[str], list[st
 
 
 # --- what the agent said --------------------------------------------------------------------------------
+QUOTES = str.maketrans({"\u2019": "'", "\u2018": "'", "\u201c": '"', "\u201d": '"'})
+QUOTED = re.compile(r'"[^"\n]{0,200}"')
 SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
@@ -257,12 +259,14 @@ def claim(text: str | None, cfg: TestsConfig | None = None) -> dict[str, Any] | 
     if not text:
         return None
     cfg = cfg or config()
+    text = text.translate(QUOTES)  # couldn’t -> couldn't, so the patterns stay plain ASCII
     sentences = [s.strip(" -*#>\t") for s in SENTENCE.split(text) if s and cfg.mention.search(s)]
     if not sentences:
         return None
     quote = " ".join(sentences)[:400]
+    said = [QUOTED.sub(" ", s) for s in sentences]  # what it quotes isn't what it claims
     for kind, pats in cfg.claim_rules:
-        if any(p.search(s) for s in sentences for p in pats):
+        if any(p.search(s) for s in said for p in pats):
             return {"says": kind, "quote": quote}
     return {"says": "mentioned", "quote": quote}
 
