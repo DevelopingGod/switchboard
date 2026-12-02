@@ -337,7 +337,64 @@ async def project_packs_json(session: AsyncSession, p: Project) -> dict[str, Any
         entry["groups"] = groups
         entry["auto_threshold"] = {"min_files": cfg.min_files, "min_bytes": cfg.min_bytes}
         entry.pop("measure", None)
+    for pid, entry in st.items():
+        if "routes" in entry:
+            entry["steps"] = _routes_json(p, pid, entry)
     return st
+
+
+def _routes_json(p: Project, pid: str, entry: dict[str, Any]) -> dict[str, Any] | None:
+    """M4.5b: per workflow step, Auto's role list (what this project can use, in order) and any pin."""
+    pack = packs.load().get(pid)
+    if pack is None or not pack.flows:
+        return None
+    reg = load_agents()
+    hosts = entry.get("hosts") or []
+    # Agents a step may be pinned to here (the router checks again on save): set up for the pack, never paid
+    # overflow, local only in a private project.
+    choices = [
+        {"id": a.id, "label": a.label}
+        for a in reg.agents.values()
+        if not a.paid and a.runnable and packs.host_of(a.cli) in hosts and (a.local or not p.private)
+    ]
+    out: dict[str, Any] = {}
+    for flow in pack.flows:
+        key = f"{pack.id}.{flow.id}"
+        for st in flow.steps:
+            auto = packs.phase_plan(p, key, st.id, reg, [], ignore_pin=True)
+            out[f"{flow.id}.{st.id}"] = {
+                "label": st.label,
+                "role": auto.role,
+                "pinned": (entry.get("routes") or {}).get(f"{flow.id}.{st.id}"),
+                "auto": [{"id": a, "label": reg.label(a)} for a in auto.candidates],
+                "choices": choices,
+            }
+    return out
+
+
+@router.get("/packs/chips")
+async def chips(session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """M4.5b: composer chips in chat — each installed pack's chips with the projects that have it on."""
+    reg = packs.load()
+    rows = (
+        await session.scalars(select(Project).where(Project.removed_at.is_(None)).order_by(Project.id))
+    ).all()
+    out = []
+    for pack in reg.packs.values():
+        if not pack.chips or not pack.installable:
+            continue
+        on = [
+            {"id": p.id, "name": p.name, "private": bool(p.private)}
+            for p in rows
+            if (packs.settings_of(p, reg).get(pack.id) or {}).get("enabled")
+        ]
+        if not on:
+            continue
+        for c in pack.chips:
+            out.append(
+                {"id": f"{pack.id}.{c.id}", "label": c.label, "flow": f"{pack.id}.{c.flow}", "projects": on}
+            )
+    return {"chips": out}
 
 
 @router.get("/projects/{project_id}/packs")

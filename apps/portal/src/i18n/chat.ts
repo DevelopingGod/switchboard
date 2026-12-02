@@ -3,6 +3,11 @@
 import { lookup, type Leaves, type Vars } from "./strings";
 
 export const chatStrings = {
+  // M4.5b: composer chips start a pack workflow job from the text (labels come from the pack)
+  chip: {
+    help: "Start a job from this text: you see the preview before anything runs.",
+    private: "Private chats can't start jobs",
+  },
   chat: {
     title: "Chat",
     sidebar: {

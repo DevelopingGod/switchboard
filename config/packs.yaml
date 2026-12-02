@@ -19,3 +19,16 @@ graphify:
 
 # How long a job waits for its packs to be set up in the worktree (graph builds on big projects take a while).
 setup_timeout_s: 1800
+
+# Phase routing (M4.5b, ADR 0023). Each step of a workflow names a role; a role is an ordered list of agents
+# (ids from config/agents.yaml or the fleet). At the start of each step the first agent that may run it now —
+# installed and logged in, set up for the pack in this project, within its budget and usage window — takes
+# the step; the others are its fallbacks. Reorder a list to change who goes first. Settings → Projects can
+# pin one agent to a step for one project instead. A private project only ever uses local agents (ADR 0020).
+# A step without a route uses the job's own agent, as before.
+roles:
+  planner: [claude-code, codex, opencode]     # writes the proposal: the strongest planner first
+  coder: [codex, claude-code, opencode]       # implements it: a different agent from the planner by default
+  cheapest: [opencode, codex, claude-code]    # archiving is bookkeeping: the cheapest first
+phase_routes:
+  openspec.change: { propose: planner, apply: coder, archive: cheapest }

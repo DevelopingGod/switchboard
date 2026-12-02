@@ -99,6 +99,12 @@ export const packsStrings = {
     saved: "Packs saved",
     groupFlow: "{agent}, {flow}",
     plain: "plain jobs",
+    // M4.5b (ADR 0023): which agent takes each workflow step
+    routes: "Agent for each step",
+    routesLead: "Auto takes the first agent down the step's role list that can run now (config/packs.yaml); pick one to always use it here.",
+    routeAuto: "Auto — {role}: {order}",
+    routeAutoNone: "Auto — no agent set up for this step",
+    routeSaved: "{step} step: saved",
   },
   job: {
     workflow: "Workflow",
@@ -115,7 +121,28 @@ export const packsStrings = {
     graphControl: "No code graph this time (a control job, to measure the savings)",
     graphNot: "No code graph: {reason}",
     step: "Step {n} of {count}: {step}",
+    // M4.5b
+    phases: "Steps",
+    phasePending: "{step}: not started",
+    phaseAgent: "{step}: {agent}",
+    why: "Why this?",
+    previewPhases: "Each step runs on its own agent, chosen when the step starts:",
+    previewChange: "Change in Settings → Projects",
+    proposal: "Proposal",
+    proposalLoading: "Reading the proposal…",
+    proposalNone: "No proposal yet.",
+    proposalArchived: "Archived",
+    proposalWhy: "Proposal",
+    proposalDesign: "Design",
+    proposalTasks: "Tasks",
+    proposalTasksDone: "{done} of {total} done",
+    proposalTaskDone: "Done:",
+    proposalTaskTodo: "To do:",
+    proposalSpecs: "Specs",
+    proposalTruncated: "Shortened: the file is longer than shown.",
+    proposalFrom: "From {dir}",
   },
+
   diff: {
     setupTitle: "Changed by {pack} setup",
     setupLead:

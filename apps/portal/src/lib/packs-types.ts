@@ -118,12 +118,25 @@ export interface GraphGroup {
   numbers?: { with: number; without: number; gain: number; samples: number } | null;
 }
 
+/** M4.5b (ADR 0023): one workflow step in Settings → Projects — Auto's role list here, in order, or a pin. */
+export interface StepRoute {
+  label: string;
+  role: string | null;
+  pinned: string | null;
+  auto: { id: string; label: string }[];
+  /** Agents this step may be pinned to here (set up for the pack; local only in a private project). */
+  choices: { id: string; label: string }[];
+}
+
 export interface ProjectPackSettings {
   enabled?: boolean;
   mode?: "auto" | "always" | "off";
   hosts: string[];
   groups?: GraphGroup[];
   auto_threshold?: { min_files: number; min_bytes: number };
+  /** M4.5b: `{"change.apply": "codex"}` — steps pinned to one agent (the rest follow their role list). */
+  routes?: Record<string, string>;
+  steps?: Record<string, StepRoute>;
 }
 
 export interface ProjectPacks {
@@ -157,6 +170,8 @@ export interface PackMetrics {
 /** A job's packs (the job page). */
 export interface JobPacks {
   state: "setting_up" | "ready" | null;
+  /** M4.5b: the change folder the propose step wrote (told to the next step's agent). */
+  change?: string | null;
   error?: string | null;
   graphify?: { eligible?: boolean; used?: boolean; control?: boolean; reason?: string | null; build_ms?: number; nodes?: number | null } | null;
   refused: { id: string; reason: string }[];
@@ -190,3 +205,35 @@ export const HOST_LABELS: Record<string, string> = {
   "grok-build": "Grok Build",
   hermes: "Hermes",
 };
+
+/** M4.5b (ADR 0023): one workflow step of a job and who took it (agent null = not started yet). */
+export interface JobPhase {
+  step: string;
+  label: string;
+  agent: string | null;
+  agent_label: string | null;
+  role: string | null;
+  source: "config" | "project" | "job" | "you" | null;
+  order: { id: string; label: string }[];
+  why: string | null;
+}
+
+/** M4.5b: the proposal a workflow job wrote, read from its worktree. */
+export interface ProposalCardData {
+  pack: string;
+  change: string;
+  dir: string;
+  archived: boolean;
+  files: { path: string; name: string; kind: "proposal" | "design" | "tasks" | "spec"; text: string; truncated: boolean }[];
+  tasks: { text: string; done: boolean; section: string | null }[];
+  done: number;
+  total: number;
+}
+
+/** M4.5b: a composer chip (chat) — a pack workflow started from the chat text. */
+export interface PackChip {
+  id: string;
+  label: string;
+  flow: string;
+  projects: { id: number; name: string; private: boolean }[];
+}

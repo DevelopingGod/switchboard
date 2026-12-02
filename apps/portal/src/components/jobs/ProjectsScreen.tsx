@@ -19,10 +19,11 @@ import {
 } from "@/app/jobs/actions";
 import { saveSettings } from "@/app/settings/actions";
 import { bytes } from "@/lib/job-format";
-import type { AccountsResponse, PrivateImpact, ProjectRow, ProjectWorktrees } from "@/lib/router-types";
+import type { AccountsResponse, PrivateImpact, ProjectRow, ProjectTests, ProjectWorktrees } from "@/lib/router-types";
 import { tJobs } from "@/i18n/jobs";
 import { tSubs } from "@/i18n/subscriptions";
 import { ProjectPacksBlock } from "@/components/packs/ProjectPacksBlock";
+import { ProjectTestsBlock } from "./ProjectTestsBlock";
 import type { PackRow, ProjectPacks } from "@/lib/packs-types";
 
 function ProjectItem({
@@ -33,6 +34,7 @@ function ProjectItem({
   hasLocalAgent,
   library,
   packs,
+  tests,
 }: {
   p: ProjectRow;
   onRemoved: () => void;
@@ -41,6 +43,7 @@ function ProjectItem({
   hasLocalAgent: boolean;
   library: PackRow[] | null;
   packs: ProjectPacks["packs"] | null | undefined;
+  tests: ProjectTests | null | undefined;
 }) {
   const { push } = useToast();
   const [wt, setWt] = React.useState<ProjectWorktrees | null>(initial ?? null);
@@ -148,6 +151,7 @@ function ProjectItem({
         </div>
         <ProjectPrivate p={p} hasLocalAgent={hasLocalAgent} onError={setError} />
         <ProjectAccounts p={p} clis={accounts} onError={setError} />
+        <ProjectTestsBlock projectId={p.id} initial={tests ?? p.tests ?? { command: null, network: false }} />
         {library && <ProjectPacksBlock projectId={p.id} library={library} initial={packs ?? null} />}
         {error && (
           <p role="alert" className="text-sm text-err">
@@ -329,6 +333,7 @@ export function ProjectsScreen({
   accounts = [],
   library = null,
   projectPacks = {},
+  projectTests = {},
   hasLocalAgent = false,
 }: {
   initial: ProjectRow[];
@@ -341,6 +346,7 @@ export function ProjectsScreen({
   /** M4.5a: the pack library and each project's pack settings. */
   library?: PackRow[] | null;
   projectPacks?: Record<number, ProjectPacks["packs"] | null>;
+  projectTests?: Record<number, ProjectTests | null>;
   /** M4.5a-2: whether any agent in the fleet is local-only; a private project cannot run jobs without one. */
   hasLocalAgent?: boolean;
 }) {
@@ -438,6 +444,7 @@ export function ProjectsScreen({
               initial={worktrees[p.id]}
               library={library}
               packs={projectPacks[p.id]}
+              tests={projectTests[p.id]}
               onRemoved={() => setProjects((cur) => cur.filter((x) => x.id !== p.id))}
             />
           ))}

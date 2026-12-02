@@ -7,7 +7,7 @@ const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2
 const s = (v: unknown) => (v == null ? "" : String(v));
 
 /** One job_events row in plain words (the raw kinds stay in the router's log). */
-export function eventText(e: JobEventRow, job: Pick<JobView, "agent_label">): string {
+export function eventText(e: JobEventRow, job: Pick<JobView, "agent_label"> & Partial<Pick<JobView, "phases">>): string {
   const gate = e.gate ? tJobs(`gate.${s(e.gate)}` as JobsKey).toLowerCase().replace(/^approve the |^review the /, "") : "";
   switch (e.kind) {
     case "created":
@@ -43,6 +43,16 @@ export function eventText(e: JobEventRow, job: Pick<JobView, "agent_label">): st
     case "local_key_revoked":
     case "became_private":
       return tJobs(`timeline.${e.kind}` as JobsKey);
+    case "phase_routed":
+      return e.agent
+        ? tJobs("timeline.phase_routed", { step: s(e.label), agent: job.phases?.find((p) => p.agent === e.agent)?.agent_label ?? s(e.agent), why: s(e.why) })
+        : tJobs("timeline.phase_none", { step: s(e.label), why: s(e.why) });
+    case "proposal":
+      return tJobs("timeline.proposal", { dir: s(e.dir), n: s(e.tasks) });
+    case "tests_started":
+      return tJobs("timeline.tests_started", { command: s(e.command) });
+    case "tests_ran":
+      return tJobs(e.mismatch ? "timeline.tests_ran_mismatch" : "timeline.tests_ran", { status: s(e.status).replace("_", " ") });
     case "failed":
     case "stopped":
       return tJobs(`timeline.${e.kind}` as JobsKey, { error: s(e.error) });

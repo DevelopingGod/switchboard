@@ -20,6 +20,7 @@ import { cn } from "@/lib/cn";
 import { jobsStrings, tJobs } from "@/i18n/jobs";
 import { tPacks } from "@/i18n/packs";
 import { JobPacksPanel } from "@/components/packs/JobPacksPanel";
+import { TestResult } from "./TestResult";
 import { JobTimeline } from "./JobTimeline";
 import { JobLog } from "./JobLog";
 import { MessageAttachments } from "@/components/chat/MessageAttachments";
@@ -30,10 +31,12 @@ import { tSubs } from "@/i18n/subscriptions";
 // render, no shift); otherwise they load when the Changes tab opens.
 const DiffView = dynamic(() => import("./DiffView"), { loading: () => <p className="text-sm text-ink-muted">{tJobs("diff.loading")}</p> });
 const NewJobDialog = dynamic(() => import("./NewJobDialog"), { ssr: false });
+// M4.5b: the proposal card is its own chunk (the propose step's gate and the Proposal tab).
+const ProposalCard = dynamic(() => import("@/components/packs/ProposalCard"), { ssr: false, loading: () => <p className="min-h-24 text-sm text-ink-muted">{tPacks("job.proposalLoading")}</p> });
 // M6.5: only jobs waiting on a usage limit need it; rendered on the server too (no shift).
 const LimitPanel = dynamic(() => import("./LimitPanel").then((m) => m.LimitPanel));
 
-type Tab = "timeline" | "log" | "plan" | "diff" | "result";
+type Tab = "timeline" | "log" | "plan" | "diff" | "result" | "proposal";
 
 const timeFmt = new Intl.DateTimeFormat(undefined, { weekday: "short", hour: "2-digit", minute: "2-digit" });
 
@@ -137,6 +140,7 @@ export function JobDetail({ initial, paperclipUi, initialDiff = null }: { initia
     { id: "plan", label: tJobs("detail.tabs.plan"), show: !!job.plan },
     { id: "diff", label: tJobs("detail.tabs.diff"), show: hasDiff || job.gate === "diff" || job.gate === "step" },
     { id: "result", label: tJobs("detail.tabs.result"), show: !!job.result && job.status !== "needs_approval" },
+    { id: "proposal", label: tPacks("job.proposal"), show: !!job.flow && !!job.packs?.change && !!job.worktree },
   ];
   const visible = tabs.filter((t) => t.show);
   const current = visible.some((t) => t.id === tab) ? tab : "timeline";
@@ -154,6 +158,11 @@ export function JobDetail({ initial, paperclipUi, initialDiff = null }: { initia
 
   const limited = job.status === "waiting_reset" || (job.status === "needs_approval" && job.gate === "limit");
   const waiting = job.status === "needs_approval" && job.gate && job.gate !== "limit";
+  // M4.5b: the proposal at the propose step's gate; Switchboard's test run at the diff review (and after it).
+  const proposalGate = waiting && job.gate === "step" && job.flow_step?.index === 0 && !!job.packs?.change;
+  const testsAtGate = waiting && job.gate === "diff" && !!job.tests;
+  const cardStamp = `${job.status}:${job.gate}:${job.run_id}`;
+  const onTestsJob = (j: JobView) => setJob((cur) => ({ ...j, project: j.project ?? cur.project, events: cur.events }));
 
   return (
     <article className="grid gap-6" aria-labelledby={`${ids}-h`}>
@@ -222,6 +231,12 @@ export function JobDetail({ initial, paperclipUi, initialDiff = null }: { initia
                     ? tJobs("decide.diffLead", { branch: job.branch ?? "" })
                     : tJobs("decide.resultLead", { agent: job.agent_label })}
               </p>
+              {proposalGate && (
+                <div className="rounded-control border border-hairline p-3">
+                  <ProposalCard jobId={job.id} stamp={cardStamp} />
+                </div>
+              )}
+              {testsAtGate && <TestResult job={job} canRerun onJob={onTestsJob} />}
               {job.gate === "diff" && setupEdits > 0 && <p className="text-sm">{tPacks("diff.summary", { n: setupEdits })}</p>}
               {job.approval_expires_at && (
                 <p className="text-[0.8125rem] text-ink-muted" suppressHydrationWarning>
@@ -252,6 +267,11 @@ export function JobDetail({ initial, paperclipUi, initialDiff = null }: { initia
             </GlassPanel>
           )}
           {error && <ErrorNote live code={error.code} detail={error.detail} />}
+          {job.tests && !testsAtGate && (
+            <GlassPanel as="div" tone="strong">
+              <TestResult job={job} canRerun={false} />
+            </GlassPanel>
+          )}
 
           <section aria-label={tJobs("detail.tabs.label")} className="grid gap-3">
             <div role="tablist" aria-label={tJobs("detail.tabs.label")} onKeyDown={onTabKey} className="surface-strong flex w-fit max-w-full flex-wrap gap-0.5 rounded-chip p-1">
@@ -283,6 +303,11 @@ export function JobDetail({ initial, paperclipUi, initialDiff = null }: { initia
               {current === "plan" && job.plan && (
                 <GlassPanel tone="strong" className="min-w-0 text-[0.9375rem] leading-relaxed break-words">
                   <Markdown text={job.plan} />
+                </GlassPanel>
+              )}
+              {current === "proposal" && (
+                <GlassPanel tone="strong" className="min-w-0">
+                  <ProposalCard jobId={job.id} stamp={cardStamp} />
                 </GlassPanel>
               )}
               {current === "result" && job.result && (
@@ -384,7 +409,7 @@ export function JobDetail({ initial, paperclipUi, initialDiff = null }: { initia
             <p className="max-h-48 overflow-y-auto break-words whitespace-pre-wrap">{job.prompt}</p>
             {job.attachments && job.attachments.length > 0 && <MessageAttachments files={job.attachments} />}
           </GlassPanel>
-          {(job.packs || job.flow_step) && <JobPacksPanel packs={job.packs ?? null} step={job.flow_step ?? null} />}
+          {(job.packs || job.flow_step) && <JobPacksPanel packs={job.packs ?? null} step={job.flow_step ?? null} phases={job.phases} />}
         </aside>
       </div>
       {again && job.project && (

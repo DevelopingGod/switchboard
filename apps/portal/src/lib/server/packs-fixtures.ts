@@ -1,6 +1,6 @@
 import "server-only";
 import type { Result } from "./router";
-import type { PackLibrary, PackMetrics, PackPlan, PackRow, ProjectPacks } from "@/lib/packs-types";
+import { HOST_LABELS, type PackChip, type PackLibrary, type PackMetrics, type PackPlan, type PackRow, type ProjectPacks, type StepRoute } from "@/lib/packs-types";
 import { nowIso } from "./fixture-clock";
 
 /**
@@ -164,6 +164,33 @@ function projectPacks(id: number): ProjectPacks["packs"] {
   return s.projects[id];
 }
 
+// M4.5b (ADR 0023): config/packs.yaml's roles and OpenSpec's phase routes, as the router resolves them.
+const ROLES: Record<string, string[]> = {
+  planner: ["claude-code", "codex", "opencode"],
+  coder: ["codex", "claude-code", "opencode"],
+  cheapest: ["opencode", "codex", "claude-code"],
+};
+const STEPS: [string, string, string][] = [
+  ["change.propose", "Propose", "planner"],
+  ["change.apply", "Apply", "coder"],
+  ["change.archive", "Archive", "cheapest"],
+];
+const agentOf = (id: string) => ({ id, label: HOST_LABELS[id] ?? id });
+
+/** The project's OpenSpec settings with each step's Auto list and pin (what GET /projects/{id}/packs adds). */
+function withSteps(st: ProjectPacks["packs"]): ProjectPacks["packs"] {
+  const os = st.openspec;
+  if (!os) return st;
+  const routes = os.routes ?? {};
+  const steps: Record<string, StepRoute> = Object.fromEntries(
+    STEPS.map(([key, label, role]) => [
+      key,
+      { label, role, pinned: routes[key] ?? null, auto: ROLES[role].filter((a) => os.hosts.includes(a)).map(agentOf), choices: os.hosts.map(agentOf) },
+    ]),
+  );
+  return { ...st, openspec: { ...os, routes, steps } };
+}
+
 /** Flows a project can run, for the New job dialog. */
 export function flowsFor(projectId: number): { id: string; label: string; steps: string[]; hosts: string[] }[] {
   const s = store();
@@ -255,13 +282,30 @@ export function handle<T>(method: string, path: string, body: unknown): Result<T
         if (Array.isArray(c.hosts)) st[pid].hosts = c.hosts as string[];
         if (typeof c.enabled === "boolean") st[pid].enabled = c.enabled;
         if (typeof c.mode === "string") st[pid].mode = c.mode as "auto" | "always" | "off";
+        if (c.routes && typeof c.routes === "object") {
+          const routes = { ...(st[pid].routes ?? {}) };
+          for (const [k, v] of Object.entries(c.routes as Record<string, string>)) {
+            if (v === "auto") delete routes[k];
+            else if (!st[pid].hosts.includes(v)) return fail(400, `OpenSpec isn't set up for ${HOST_LABELS[v] ?? v} in this project: tick it first`);
+            else routes[k] = v;
+          }
+          st[pid].routes = routes;
+        }
         if (c.turn_back_on) {
           st[pid].groups = [];
           if (st[pid].mode === "off") st[pid].mode = "auto";
         }
       }
     }
-    return ok({ project_id: id, packs: st });
+    return ok({ project_id: id, packs: withSteps(st) });
+  }
+  if (method === "GET" && p === "/packs/chips") {
+    const on = Object.entries(s.projects).filter(([, st]) => st.openspec?.enabled).map(([id]) => Number(id));
+    const names: Record<number, string> = { 1: "mathutils", 2: "notes-app" };
+    const chips: PackChip[] = on.length
+      ? [{ id: "openspec.propose", label: "Propose a change", flow: "openspec.change", projects: on.map((id) => ({ id, name: names[id] ?? `project-${id}`, private: false })) }]
+      : [];
+    return ok({ chips });
   }
   if (method === "GET" && p === "/metrics/packs") {
     const data: PackMetrics = {

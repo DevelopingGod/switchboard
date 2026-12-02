@@ -290,6 +290,8 @@ class Project(Base):
     # M4.5a-2 (ADR 0020): everything for this project stays on this machine. A real column, not a key in
     # `packs`: it gates every job path and must be impossible to mistype. Off by default.
     private: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
+    # M4.5b (ADR 0024): the test command Switchboard runs after a job's last run (app/testcheck.py)
+    tests: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
 
 
 class Job(Base):
@@ -343,6 +345,9 @@ class Job(Base):
     # packs did (set up, graph used or a control, setup edits); see app/packs/service.py.
     flow: Mapped[str | None] = mapped_column(String(64))
     packs: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    # M4.5b: Switchboard's own test run (app/testcheck.py) and, for a workflow, who took each step and why
+    tests: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    phases: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

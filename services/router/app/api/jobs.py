@@ -10,6 +10,8 @@ GET  /jobs/{id}/runs        the job's runs (for the log picker)
 GET  /jobs/{id}/log         one run's output, paged by byte offset (?run=&offset=)
 GET  /jobs/{id}/events      SSE: `job` snapshots and the current run's `log` lines; resumable (Last-Event-ID)
 GET  /jobs/{id}/diff        the job's changes against its base commit
+GET  /jobs/{id}/proposal-card  M4.5b: the workflow's proposal (proposal, tasks, specs) from the worktree
+POST /jobs/{id}/tests       M4.5b: run the project's tests again on the job's work (diff review only)
 POST /jobs/{id}/approve     {note}   plan / diff / result
 POST /jobs/{id}/reject      {note}
 POST /jobs/{id}/stop
@@ -123,6 +125,8 @@ def job_json(j: Job, events: list[JobEvent] | None = None, project: Project | No
         "flow": j.flow,
         "flow_step": _flow_step(j),
         "packs": _packs_json(j),
+        "phases": _phases_json(j, reg),
+        "tests": _tests_json(j),
         "plan": j.plan_text,
         "result": j.result_text,
         "error": j.error,
@@ -159,6 +163,38 @@ def _flow_step(j: Job) -> dict[str, Any] | None:
     }
 
 
+def _phases_json(j: Job, reg: Any) -> list[dict[str, Any]] | None:
+    """M4.5b: each workflow step and who took it, with the "Why this?" sentence (steps not started yet are
+    listed without an agent)."""
+    ref = packs_service.flow_ref(j.flow)
+    if ref is None:
+        return None
+    done = j.phases or {}
+    out = []
+    for st in ref[1].steps:
+        r = done.get(st.id) or {}
+        out.append(
+            {
+                "step": st.id,
+                "label": st.label,
+                "agent": r.get("agent"),
+                "agent_label": reg.label(r["agent"]) if r.get("agent") else None,
+                "role": r.get("role"),
+                "source": r.get("source"),
+                "order": [{"id": a, "label": reg.label(a)} for a in r.get("order") or []],
+                "why": r.get("why"),
+            }
+        )
+    return out
+
+
+def _tests_json(j: Job) -> dict[str, Any] | None:
+    t = j.tests
+    if not t:
+        return None
+    return {k: v for k, v in t.items() if k not in ("task", "since")}
+
+
 def _packs_json(j: Job) -> dict[str, Any] | None:
     """What the job page shows of its packs (never paths outside the worktree)."""
     p = j.packs or {}
@@ -168,6 +204,7 @@ def _packs_json(j: Job) -> dict[str, Any] | None:
     return {
         "state": p.get("state"),
         "error": p.get("error"),
+        "change": p.get("change"),
         "graphify": p.get("graphify"),
         "refused": setup.get("refused") or [],
         "packs": {
@@ -510,6 +547,39 @@ async def get_diff(job_id: int, session: AsyncSession = Depends(get_session)) ->
             502 if status >= 500 else status, data.get("error") or "couldn't read the changes"
         )
     return data
+
+
+@router.get("/jobs/{job_id}/proposal-card")
+async def proposal_card(job_id: int, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    """M4.5b: the change this workflow job wrote, as a card (rendered by the portal). 404 when the job has
+    no workflow with cards, nothing was written yet, or its worktree is gone (the branch still has it)."""
+    j = await _job(session, job_id)
+    if packs_service.flow_ref(j.flow) is None:
+        raise HTTPException(404, "This job doesn't follow a workflow")
+    if not j.worktree_path or j.worktree_removed:
+        raise HTTPException(
+            404, f"The job's copy was removed; the proposal is on the branch {j.branch or 'of the job'}"
+        )
+    project = await session.get(Project, j.project_id)
+    assert project is not None
+    card = await packs_service.proposal_card(j, project)
+    if card is None:
+        raise HTTPException(404, "No proposal yet")
+    return card
+
+
+@router.post("/jobs/{job_id}/tests")
+async def run_tests_again(job_id: int, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
+    j = await _job(session, job_id)
+    pc = Paperclip()
+    try:
+        await jobs.rerun_tests(session, pc, j)
+    except jobs.JobError as e:
+        raise HTTPException(e.status, e.message) from e
+    finally:
+        await pc.aclose()
+    await session.refresh(j)
+    return job_json(j, project=await session.get(Project, j.project_id))
 
 
 async def _decide(job_id: int, approve: bool, body: DecisionIn, session: AsyncSession) -> dict[str, Any]:

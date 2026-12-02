@@ -1,7 +1,7 @@
 """Per-project pack settings, what a job sets up, and graphify's holdout (M4.5a, ADRs 0018-0019).
 
 `projects.packs` (JSONB):
-    {"openspec": {"enabled": true, "hosts": ["claude-code"]},
+    {"openspec": {"enabled": true, "hosts": ["claude-code"], "routes": {"change.apply": "codex"}},
      "graphify": {"mode": "auto" | "always" | "off", "hosts": [...],
                   "measure": {"<agent>|<flow or plain>": {state, round, seen, since, arm, decided, numbers}}}}
 
@@ -15,9 +15,10 @@ decision says so. Nothing here runs a command: hostprobe does, from the pack's l
 
 from __future__ import annotations
 
+import re
 import statistics
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,45 @@ class PackConfig:
     min_bytes: int = 20_000_000
     measure: Measure = Measure()
     setup_timeout_s: int = 1800
+    # M4.5b (ADR 0023): role -> ordered agent ids; "<pack>.<flow>" -> {step id: role}
+    roles: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    phase_routes: dict[str, dict[str, str]] = field(default_factory=dict)
+
+
+AGENT_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+
+
+def _routing(raw: dict[str, Any]) -> tuple[dict[str, tuple[str, ...]], dict[str, dict[str, str]]]:
+    roles_raw = raw.get("roles") or {}
+    if not isinstance(roles_raw, dict):
+        raise ValueError("config/packs.yaml roles: a mapping of role -> list of agent ids")
+    roles: dict[str, tuple[str, ...]] = {}
+    for name, ids in roles_raw.items():
+        if not isinstance(name, str) or not AGENT_ID.fullmatch(name):
+            raise ValueError(f"config/packs.yaml roles: {name!r} is not a role name (lower-case, dashes)")
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or not all(isinstance(i, str) and AGENT_ID.fullmatch(i) for i in ids)
+        ):
+            raise ValueError(f"config/packs.yaml roles.{name}: a list of agent ids (config/agents.yaml)")
+        if len(set(ids)) != len(ids):
+            raise ValueError(f"config/packs.yaml roles.{name}: an agent is listed twice")
+        roles[name] = tuple(ids)
+    routes_raw = raw.get("phase_routes") or {}
+    if not isinstance(routes_raw, dict):
+        raise ValueError("config/packs.yaml phase_routes: a mapping of <pack>.<flow> -> {step: role}")
+    routes: dict[str, dict[str, str]] = {}
+    for key, steps in routes_raw.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[a-z0-9-]{1,41}\.[a-z0-9-]{1,20}", key):
+            raise ValueError(f"config/packs.yaml phase_routes: {key!r} must be <pack>.<flow>")
+        if not isinstance(steps, dict) or not steps:
+            raise ValueError(f"config/packs.yaml phase_routes.{key}: a mapping of step id -> role")
+        for step, role in steps.items():
+            if role not in roles:
+                raise ValueError(f"config/packs.yaml phase_routes.{key}.{step}: no role called {role!r}")
+        routes[key] = {str(k): str(v) for k, v in steps.items()}
+    return roles, routes
 
 
 _cfg: tuple[float, PackConfig] | None = None
@@ -83,6 +123,7 @@ def config() -> PackConfig:
             recheck_every=int(num(m, "recheck_every", 20, 1, 1000)),
         ),
         setup_timeout_s=int(num(raw, "setup_timeout_s", 1800, 60, 7200)),
+        **dict(zip(("roles", "phase_routes"), _routing(raw), strict=True)),
     )
     _cfg = (mtime, cfg)
     return cfg
@@ -134,6 +175,11 @@ def settings_of(project: Project, reg: Registry | None = None) -> dict[str, dict
             out[pack.id] = {"mode": mode, "hosts": hosts, "measure": cur.get("measure") or {}}
         else:
             out[pack.id] = {"enabled": bool(cur.get("enabled")), "hosts": hosts}
+            if pack.flows:  # M4.5b: an agent pinned to a step ("<flow>.<step>": agent id); absent = Auto
+                routes = cur.get("routes") or {}
+                out[pack.id]["routes"] = {
+                    k: v for k, v in routes.items() if isinstance(k, str) and isinstance(v, str)
+                }
     return out
 
 
@@ -173,9 +219,260 @@ def update(project: Project, body: dict[str, Any], reg: Registry | None = None) 
             if not isinstance(change["enabled"], bool):
                 raise SettingsError(f"{pid}: enabled is true or false")
             entry["enabled"] = change["enabled"]
+        if "routes" in change:
+            entry["routes"] = _routes_update(pack, project, entry, change["routes"])
         cur[pid] = entry
     project.packs = cur
     return cur
+
+
+def _routes_update(pack: Pack, project: Project, entry: dict[str, Any], change: Any) -> dict[str, str]:
+    """`{"<flow>.<step>": "auto" | agent id}`: pin an agent to a step for this project, or back to Auto."""
+    from app.agents import load_agents  # noqa: PLC0415 - agents import packs' registry at load
+
+    if not isinstance(change, dict) or len(change) > 20:
+        raise SettingsError(f"{pack.id}: routes is a mapping of <flow>.<step> -> agent id or auto")
+    reg = load_agents()
+    routes = dict(entry.get("routes") or {})
+    for key, agent_id in change.items():
+        fid, _, sid = str(key).partition(".")
+        flow = pack.flow(fid)
+        if flow is None or not any(st.id == sid for st in flow.steps):
+            raise SettingsError(f"{pack.id}: {key} is not a step of one of its workflows")
+        if agent_id in (None, "auto"):
+            routes.pop(key, None)
+            continue
+        agent = reg.agents.get(agent_id) if isinstance(agent_id, str) else None
+        if agent is None or agent.paid:
+            raise SettingsError(f"{pack.id}: no agent called {agent_id!r} can run a workflow step")
+        if host_of(agent.cli) not in entry.get("hosts", []):
+            raise SettingsError(f"{pack.name} isn't set up for {agent.label} in this project: tick it first")
+        if project.private and not agent.local:
+            raise SettingsError("Private project — choose a local agent")
+        routes[key] = agent.id
+    return routes
+
+
+# --- phase routing (M4.5b, ADR 0023) ------------------------------------------------------------------
+@dataclass(frozen=True)
+class PhasePlan:
+    """Who may run one step, in order, and why that order."""
+
+    step: str
+    step_label: str
+    role: str | None  # the role from config/packs.yaml, or None when pinned / unrouted
+    source: str  # "config" (a role) | "project" (Settings → Projects) | "job" (no route: the job's agents)
+    order: tuple[str, ...]  # the full ordered list as configured (for "Why this?")
+    candidates: tuple[str, ...]  # what may be tried, in order (order minus agents this project can't use)
+    skipped: tuple[tuple[str, str], ...]  # (agent id, why it isn't even tried)
+
+
+def current_step(job: Job) -> Any | None:
+    ref = flow_ref(job.flow)
+    if ref is None:
+        return None
+    steps = ref[1].steps
+    return steps[min(job.run_index, len(steps) - 1)]
+
+
+def phase_plan(
+    project: Project, flow_value: str, step_id: str, reg: Any, chain: list[str], *, ignore_pin: bool = False
+) -> PhasePlan:
+    """The ordered agents for one step of a flow in this project. `chain` is the job's own agents (used when
+    the step has no route). Agents the pack isn't set up for here, paid agents and, in a private project,
+    cloud agents are listed as skipped with the reason; the rest are tried in order at the step's start."""
+    ref = flow_ref(flow_value)
+    assert ref is not None
+    pack, flow = ref
+    step = next(st for st in flow.steps if st.id == step_id)
+    st = settings_of(project).get(pack.id) or {}
+    pinned = None if ignore_pin else (st.get("routes") or {}).get(f"{flow.id}.{step_id}")
+    role = config().phase_routes.get(f"{pack.id}.{flow.id}", {}).get(step_id)
+    if pinned:
+        source, order = "project", (pinned,)
+        role = None
+    elif role:
+        source, order = "config", config().roles.get(role, ())
+    else:
+        source, order = "job", tuple(chain)
+    if project.private and source != "project":
+        # ADR 0020: only local agents, whatever the role says (the role's local agents first, then any other
+        # local agent the pack is set up for here).
+        extra = tuple(a.id for a in reg.agents.values() if a.local and a.id not in order)
+        order = order + extra
+    candidates: list[str] = []
+    skipped: list[tuple[str, str]] = []
+    for aid in order:
+        agent = reg.agents.get(aid)
+        if agent is None:
+            skipped.append((aid, f"{aid} isn't in the fleet (config/packs.yaml roles)"))
+        elif agent.paid:
+            skipped.append((aid, f"{agent.label} only runs as paid overflow"))
+        elif project.private and not agent.local:
+            skipped.append((aid, "Private project — local agents only"))
+        elif host_of(agent.cli) not in (st.get("hosts") or []):
+            skipped.append((aid, f"{pack.name} isn't set up for {agent.label} in this project"))
+        elif not agent.runnable:
+            skipped.append((aid, agent.note or f"{agent.label} can't run jobs yet"))
+        else:
+            candidates.append(aid)
+    if project.private and source != "project":
+        order = tuple(a for a in order if (reg.agents.get(a) is not None and reg.agents[a].local)) or order
+    return PhasePlan(step.id, step.label, role, source, tuple(order), tuple(candidates), tuple(skipped))
+
+
+def phase_plans(project: Project, flow_value: str, reg: Any, chain: list[str]) -> list[PhasePlan]:
+    ref = flow_ref(flow_value)
+    if ref is None:
+        return []
+    return [phase_plan(project, flow_value, st.id, reg, chain) for st in ref[1].steps]
+
+
+def why_phase(plan: PhasePlan, reg: Any, chosen: str | None, tried: list[tuple[str, str]]) -> str:
+    """ "planner: Claude Code → Codex → OpenCode; Claude Code was available. Set in config/packs.yaml
+    (roles.planner)" — what to reorder, and what happened down the list."""
+    names = " → ".join(reg.label(a) for a in plan.order) or "nobody"
+    head = (
+        f"{plan.role}: {names}"
+        if plan.source == "config"
+        else f"pinned: {names}"
+        if plan.source == "project"
+        else f"the job's agents: {names}"
+    )
+    parts = [f"{reg.label(a)} skipped ({why})" for a, why in [*plan.skipped, *tried]]
+    if chosen:
+        parts.append(f"{reg.label(chosen)} was available")
+    else:
+        parts.append("none was available")
+    where = {
+        "config": f"Set in config/packs.yaml (roles.{plan.role})",
+        "project": "Chosen in Settings → Projects",
+        "job": "No route for this step: the job's own agents, in order",
+    }[plan.source]
+    return f"{head}; " + ", ".join(parts) + f". {where}."
+
+
+# --- the proposal card (M4.5b) ----------------------------------------------------------------------------
+def glob_re(pattern: str) -> re.Pattern[str]:
+    """Like hostprobe's: `**` crosses folders, `*` and `?` don't; no `/` = a name in any folder."""
+    out, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            out, i = out + "(?:.*/)?", i + 3
+            continue
+        if pattern.startswith("**", i):
+            out, i = out + ".*", i + 2
+            continue
+        c = pattern[i]
+        out += "[^/]*" if c == "*" else "[^/]" if c == "?" else re.escape(c)
+        i += 1
+    if "/" not in pattern:
+        out = "(?:.*/)?" + out
+    return re.compile(out + r"\Z")
+
+
+def glob_match(paths: list[str], patterns: list[str]) -> list[str]:
+    res = [glob_re(p) for p in patterns]
+    return [p for p in paths if any(r.match(p) for r in res)]
+
+
+TASK_LINE = re.compile(r"^\s*[-*]\s+\[( |x|X)\]\s+(.+?)\s*$")
+HEADING = re.compile(r"^#{1,4}\s+(.+?)\s*$")
+
+
+def parse_tasks(text: str) -> list[dict[str, Any]]:
+    """tasks.md -> [{text, done, section}] (GitHub task-list lines under their headings)."""
+    out: list[dict[str, Any]] = []
+    section = None
+    for line in text.splitlines():
+        h = HEADING.match(line)
+        if h:
+            section = h.group(1)
+            continue
+        m = TASK_LINE.match(line)
+        if m and len(out) < 500:
+            out.append({"text": m.group(2)[:300], "done": m.group(1) != " ", "section": section})
+    return out
+
+
+def _change_dir(pack: Pack, path: str) -> tuple[str, bool] | None:
+    """The change folder a path is in (`openspec/changes/add-x/`), and whether it is the archived copy."""
+    assert pack.cards is not None
+    for glob, archived in ((pack.cards.archive, True), (pack.cards.dir, False)):
+        if not glob:
+            continue
+        prefix = glob[: -len("*/")]  # "openspec/changes/archive/"
+        if path.startswith(prefix):
+            name, sep, _ = path[len(prefix) :].partition("/")
+            if sep and name and (archived or not (pack.cards.archive or "").startswith(prefix + name + "/")):
+                return prefix + name + "/", archived
+    return None
+
+
+async def proposal_card(job: Job, project: Project) -> dict[str, Any] | None:
+    """The change this job wrote (proposal, design, tasks, specs), read from its worktree: only files the job
+    changed, so other open changes in the project aren't mistaken for it. None if the pack has no cards or
+    nothing is there yet."""
+    ref = flow_ref(job.flow)
+    if ref is None or ref[0].cards is None or not job.base_sha:
+        return None
+    pack = ref[0]
+    cards = pack.cards
+    assert cards is not None
+    dirs = [d for d in (cards.dir, cards.archive) if d]
+    status, res = await hostprobe_client.call(
+        "POST",
+        "/git/files",
+        {
+            "project": project.path,
+            "slug": project.slug,
+            "job_id": job.id,
+            "base": job.base_sha,
+            "patterns": [d + "**" for d in dirs],
+            "read": [d + f for d in dirs for f in cards.files],
+        },
+    )
+    if status != 200:
+        return None
+    found: dict[str, bool] = {}
+    for path in res.get("paths") or []:
+        cd = _change_dir(pack, path)
+        if cd:
+            found[cd[0]] = cd[1]
+    if not found:
+        return None
+    # The archived copy wins (archive moves the folder); otherwise the one with the most files.
+    change = sorted(found, key=lambda d: (found[d], sum(p.startswith(d) for p in res.get("paths") or [])))[-1]
+    files = [f for f in res.get("files") or [] if f.get("path", "").startswith(change)]
+
+    def kind(path: str) -> str:
+        name = path[len(change) :]
+        return {"proposal.md": "proposal", "design.md": "design", "tasks.md": "tasks"}.get(name, "spec")
+
+    out_files = [
+        {
+            "path": f["path"],
+            "name": f["path"][len(change) :],
+            "kind": kind(f["path"]),
+            "text": f["text"],
+            "truncated": bool(f.get("truncated")),
+        }
+        for f in files
+    ]
+    order = {"proposal": 0, "design": 1, "tasks": 2, "spec": 3}
+    out_files.sort(key=lambda f: (order[f["kind"]], f["name"]))
+    tasks = next((parse_tasks(f["text"]) for f in out_files if f["kind"] == "tasks"), [])
+    name = change.rstrip("/").rsplit("/", 1)[-1]
+    return {
+        "pack": pack.name,
+        "change": name,
+        "dir": change,
+        "archived": found[change],
+        "files": out_files,
+        "tasks": tasks,
+        "done": sum(t["done"] for t in tasks),
+        "total": len(tasks),
+    }
 
 
 # --- flows (OpenSpec) -------------------------------------------------------------------------------------
@@ -224,6 +521,14 @@ def flow_task(job: Job, agent: AgentDef) -> tuple[str, str] | None:
     host = host_of(agent.cli)
     invoke = pack.invoke_for(host, step.skill)
     n, total = job.run_index + 1, len(flow.steps)
+    change = (job.packs or {}).get("change")
+    change_dir = (
+        f"`{change}`"
+        if change
+        else "the change folder this job added under "
+        + (f"`{pack.cards.dir.split('*')[0]}`" if pack.cards else "the project")
+    )
+    task = step.task.replace("{change_dir}", change_dir)
     return step.label, (
         f"{job.prompt}\n\n"
         f"This job follows the {pack.name} workflow ({flow.label}). Step {n} of {total}: {step.label}.\n"
@@ -234,7 +539,7 @@ def flow_task(job: Job, agent: AgentDef) -> tuple[str, str] | None:
             if pack.skill_file
             else ""
         )
-        + f". {step.task}\n\n"
+        + f". {task}\n\n"
         "Work only in this folder. Don't commit, don't push. End with a short summary of what you did."
     )
 
@@ -335,8 +640,18 @@ async def job_requests(
     reqs: list[dict[str, Any]] = []
     info: dict[str, Any] = {}
     ref = flow_ref(job.flow)
+    hosts = [host]
     if ref is not None:
-        reqs.append({"id": ref[0].id, "hosts": [host]})
+        # M4.5b: every agent that may take a step later needs the pack's skills for its CLI now (setup runs
+        # once, before the first run).
+        from app.agents import load_agents  # noqa: PLC0415
+
+        reg = load_agents()
+        for aid in job.agent_chain or []:
+            a = reg.agents.get(aid)
+            if a is not None and host_of(a.cli) in ref[0].hosts and host_of(a.cli) not in hosts:
+                hosts.append(host_of(a.cli))
+        reqs.append({"id": ref[0].id, "hosts": hosts})
 
     async def size_fn() -> dict[str, Any] | None:  # only asked when graphify could apply (Auto mode)
         status, res = await hostprobe_client.call("POST", "/git/worktrees/size", worktree_body)
@@ -345,7 +660,9 @@ async def job_requests(
     g = await graph_decision(session, project, agent, job, size_fn)
     info["graphify"] = g
     if g.get("used"):
-        reqs.append({"id": g["pack"], "hosts": [host], "graph": True})
+        gp = load().get(g["pack"])
+        ghosts = [h for h in hosts if gp is None or h in gp.hosts] or [host]
+        reqs.append({"id": g["pack"], "hosts": ghosts, "graph": True})
     info["requested"] = [r["id"] for r in reqs]
     return reqs, info
 

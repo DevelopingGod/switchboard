@@ -63,6 +63,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import packs
+import testrun
 
 HOME = Path.home()
 CMD_TIMEOUT_S = 5
@@ -318,6 +319,10 @@ def sandbox_check() -> dict:
         "available": data.get("available") is True,
         "reason": data.get("reason") if data.get("available") is not True else None,
         "checks": data.get("checks") or {},
+        # M4.5b: the mode Switchboard's own test runs use (no network; dependency folders as overlays)
+        "tests": data.get("tests")
+        if isinstance(data.get("tests"), dict)
+        else {"available": False, "overlay": False, "reason": "the sandbox check couldn't run"},
         "launcher": launcher,
     }
 
@@ -372,6 +377,7 @@ class Probe:
         self.installer = installer or Installer(on_success=self.invalidate)
         self.packs = PackManager()
         self.hw_fn = probe_hw
+        self.tests = TestManager(self.hw)
         self.account_probes = TokenBucket(30, 60.0)  # M6.5: one status command per account check
         self.hw_cache: tuple[float, dict] | None = None
 
@@ -1806,6 +1812,101 @@ class PackManager:
         return t.snapshot()
 
 
+class TestManager:
+    """M4.5b (ADR 0024): Switchboard's own test runs, one background task per job, at most two at once."""
+
+    MAX_RUNNING = 2
+
+    def __init__(self, hw_fn: Callable[[], tuple[int, dict]]):
+        self.hw_fn = hw_fn
+        self.tasks: dict[str, PackTask] = {}
+        self.dirs: dict[str, str] = {}  # task id -> its run folder's name, while running
+        self.lock = threading.Lock()
+        try:
+            testrun.sweep(set())
+        except OSError:
+            pass
+
+    def start(self, body: dict) -> dict:
+        project, wt, _ = _existing_worktree(body)
+        slug, job_id, _, _ = _job(body.get("slug"), body.get("job_id"))
+        testrun.check_argv(body.get("argv"))
+        key = f"{slug}/{job_id}"
+        with self.lock:
+            for t in self.tasks.values():
+                if t.key == key and t.state == "running":
+                    return t.snapshot()
+            if sum(t.state == "running" for t in self.tasks.values()) >= self.MAX_RUNNING:
+                raise InstallError(429, "two test runs are already going; this one will be retried")
+            task = PackTask(secrets.token_urlsafe(9), key)
+            self.tasks[task.id] = task
+            if len(self.tasks) > 50:
+                for tid in [k for k, v in self.tasks.items() if v.state != "running"][:-20]:
+                    del self.tasks[tid]
+            run_dir = testrun.new_run_dir(slug, job_id)
+            self.dirs[task.id] = run_dir.name
+        threading.Thread(target=self._run, args=(task, body, wt, project, run_dir), daemon=True).start()
+        return task.snapshot()
+
+    def _run(self, task: PackTask, body: dict, wt: Path, project: Path, run_dir: Path) -> None:
+        try:
+            code, hw = self.hw_fn()
+            facts = (hw.get("sandbox") or {}) if code == 200 else {}
+            path = [*testrun_path(), *linux_path()]
+            task.result = testrun.run(
+                body,
+                wt,
+                project,
+                git,
+                facts,
+                list(dict.fromkeys(path)),
+                run_dir,
+                lambda t: task.lines.append(clean_line(t)),
+            )
+            task.state = "ok"
+        except (testrun.TestRunError, InstallError) as e:
+            task.state, task.error, task.status = "failed", e.message, e.status
+        except Exception as e:  # noqa: BLE001 - reported to the router as a plain failure
+            task.state, task.error, task.status = "failed", f"the test run stopped ({type(e).__name__})", 500
+        finally:
+            testrun.remove_tree(run_dir)
+            with self.lock:
+                self.dirs.pop(task.id, None)
+
+    def task(self, task_id: str) -> dict:
+        t = self.tasks.get(task_id)
+        if t is None:
+            raise InstallError(404, "unknown task (hostprobe may have restarted)")
+        return t.snapshot()
+
+
+def testrun_path() -> list[str]:
+    """The PATH agents run with (Paperclip's service), so the toolchains a project's tests need (node, go,
+    cargo) are found the same way the agent found them."""
+    return [p for p in service_path().split(":") if p.startswith("/")]
+
+
+def read_files(body: dict) -> dict:
+    """M4.5b: a few files of a job's worktree (tracked + new) or, without a job, of the project's main
+    checkout (tracked only): proposal cards and the test command suggestion. With `base`, a job's listing
+    is only the files it changed against that commit."""
+    patterns = testrun.check_patterns(body.get("patterns"))
+    read = testrun.check_patterns(body.get("read") or [])
+    if body.get("job_id") is not None:
+        _, root, _ = _existing_worktree(body)
+        base = body.get("base")
+        if base is None:
+            listed = testrun.worktree_files(root, git)
+        elif isinstance(base, str) and re.fullmatch(r"[0-9a-f]{7,64}", base):
+            listed = testrun.changed_files(root, base, git)  # only what the job changed
+        else:
+            raise InstallError(400, "base must be a commit id")
+    else:
+        root = _project(body.get("project"))
+        listed = [f for f in git(["ls-files", "-z"], root).split("\0") if f]
+    return testrun.read_files(root, listed, patterns, read)
+
+
 def worktree_size(body: dict) -> dict:
     _, wt, _ = _existing_worktree(body)
     return packs.size(wt, git)
@@ -1898,6 +1999,9 @@ def make_handler(probe: Probe):
                 m = re.fullmatch(r"/packs/tasks/([\w-]+)", url.path)
                 if m:
                     return self._send(200, probe.packs.task(m.group(1)))
+                m = re.fullmatch(r"/tests/tasks/([\w-]+)", url.path)
+                if m:
+                    return self._send(200, probe.tests.task(m.group(1)))
                 m = re.fullmatch(r"/packs/jobs/([\w-]+)(/events)?", url.path)
                 if m:
                     job = probe.packs.job(m.group(1))
@@ -1907,7 +2011,7 @@ def make_handler(probe: Probe):
                     with job.cond:
                         tail = [x["t"] for x in job.lines[-30:]]
                     return self._send(200, {**job.snapshot(), "tail": tail})
-            except (InstallError, packs.PackError) as e:
+            except (InstallError, packs.PackError, testrun.TestRunError) as e:
                 return self._send(e.status, {"error": e.message})
             m = re.fullmatch(r"/install/jobs/([\w-]+)(/events)?", url.path)
             if m:
@@ -1950,6 +2054,9 @@ def make_handler(probe: Probe):
                     if action == "rollback":
                         return self._send(200, probe.packs.rollback(pid))
                     return self._send(200, probe.packs.uninstall(pid))
+                if path == "/git/worktrees/test":
+                    with GIT_LOCK:  # validating the worktree uses git; the run itself is in the background
+                        return self._send(200, probe.tests.start(self._body()))
                 if path == "/git/worktrees/packs":
                     with (
                         GIT_LOCK
@@ -1963,6 +2070,7 @@ def make_handler(probe: Probe):
                     "/git/worktrees/remove": remove_worktree,
                     "/git/worktrees/attachments": copy_attachments,
                     "/git/worktrees/size": worktree_size,
+                    "/git/files": read_files,
                 }
                 small_actions = {
                     "/accounts": create_account,
@@ -1975,7 +2083,7 @@ def make_handler(probe: Probe):
                 if path in git_actions:
                     with GIT_LOCK:  # one git action at a time: worktree add/remove share the repo's lock
                         return self._send(200, git_actions[path](self._body()))
-            except (InstallError, packs.PackError) as e:
+            except (InstallError, packs.PackError, testrun.TestRunError) as e:
                 return self._send(e.status, {"error": e.message})
             return self._send(404, {"error": "not found"})
 

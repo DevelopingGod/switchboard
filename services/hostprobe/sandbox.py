@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """hostprobe's agent launcher (M4.5a-3, ADR 0022). Stdlib only, like hostprobe; Linux only.
 
-    sandbox.py run --worktree DIR [--sandbox litellm-only|off] [--port N] [--key-file F]
-                   [--tool PACK]... [--lock-dir DIR]... -- COMMAND ARGS...
+    sandbox.py run --worktree DIR [--sandbox litellm-only|no-network|files-only|off] [--port N] [--key-file F]
+                   [--tool PACK]... [--lock-dir DIR]... [--dep SRC:NAME]... [--scratch DIR]
+                   [--dep-mode overlay|ro] -- COMMAND ARGS...
     sandbox.py self-test            # one JSON line: {"available": bool, "reason": ..., "checks": {...}}
 
 Every `opencode-local` run starts here (Paperclip's `process` runner execs this argv). Always:
@@ -29,6 +30,16 @@ With `--sandbox litellm-only`, the command also runs inside its own namespaces:
   kernel refuses a nested user namespace from a chrooted process.
 - **processes**: its own PID namespace with a fresh /proc, so it can't see or signal your other processes; the
   command runs as your uid again (a nested user namespace) with every capability dropped and no_new_privs set.
+
+M4.5b (ADR 0024), Switchboard's own test runs, in a throwaway copy of the job's worktree:
+
+- `--sandbox no-network`: the same namespaces and filesystem view, with no relay and no key: nothing at all is
+  reachable but the namespace's own loopback. `--sandbox files-only` (a project that opted its tests into the
+  network) keeps the host's network and DNS but everything else above.
+- `--dep SRC:NAME`: the main checkout's dependency folder SRC (node_modules, .venv) appears at NAME inside the
+  worktree as an overlay: the original is the read-only lower layer and writes (caches, test results) go to a
+  throwaway upper layer under `--scratch`. If overlayfs can't be mounted (or `--dep-mode ro`), the folder is a
+  read-only bind instead, and the log says so (`dependency folder NAME: read-only`).
 
 If the sandbox was asked for and can't be set up, nothing runs (exit 125, with the reason). Never unsandboxed
 by surprise: whether a run is sandboxed is decided before it starts, from `self-test` (hostprobe's /hw).
@@ -87,6 +98,9 @@ DROP_HEADER = re.compile(
 )
 MAX_HEAD = 64 * 1024
 COVERS = ("run", "var/run", "tmp", "var/tmp", "mnt/wsl", "mnt/wslg")
+MODES = ("litellm-only", "no-network", "files-only", "off")
+DEP_NAME_RE = re.compile(r"(?!\.\.?\Z)[A-Za-z0-9_.][A-Za-z0-9._-]{0,63}")
+OVERLAY_UNSAFE = re.compile(r"[,:\\\s]")  # overlayfs option separators: such a path can't be a layer
 DEVICES = ("null", "zero", "full", "random", "urandom", "tty")
 
 _libc = None
@@ -452,7 +466,46 @@ def unix_socket_paths() -> list[str]:
     return sorted(set(out))
 
 
-def confine_files(worktree: str, relay_sock: str, sockets: list[str]) -> None:
+def mount_deps(
+    nr: str, worktree: str, deps: list[tuple[str, str]], scratch: str | None, mode: str
+) -> list[str]:
+    """Each dependency folder at NAME inside the worktree: an overlay over the original (writes go to a
+    throwaway upper layer), or a read-only bind when overlayfs can't be used. Returns one word per folder."""
+    out = []
+    for i, (src, name) in enumerate(deps):
+        target = nr + worktree + "/" + name
+        how = "read-only"
+        if mode == "overlay" and scratch and not OVERLAY_UNSAFE.search(src + scratch):
+            upper, work = f"{scratch}/{i}/upper", f"{scratch}/{i}/work"
+            os.makedirs(upper, exist_ok=True)
+            os.makedirs(work, exist_ok=True)
+            try:
+                mount(
+                    "overlay",
+                    target,
+                    "overlay",
+                    MS_NOSUID | MS_NODEV,
+                    f"lowerdir={src},upperdir={upper},workdir={work}",
+                )
+                how = "overlay"
+            except SetupError:
+                how = "read-only"
+        if how == "read-only":
+            mount(src, target, None, MS_BIND | MS_REC)
+            set_readonly(target, recursive=True)
+        out.append(how)
+    return out
+
+
+def confine_files(
+    worktree: str,
+    relay_sock: str | None,
+    sockets: list[str],
+    deps: list[tuple[str, str]] | None = None,
+    scratch: str | None = None,
+    dep_mode: str = "overlay",
+    keep_dns: bool = False,
+) -> list[str]:
     """The filesystem view (see the module docstring). Runs as root of the outer user namespace."""
     mount(None, "/", None, MS_REC | MS_PRIVATE)
     mount("tmpfs", "/run", "tmpfs", MS_NOSUID | MS_NODEV, "mode=700")  # scratch space for the new root
@@ -492,8 +545,9 @@ def confine_files(worktree: str, relay_sock: str, sockets: list[str]) -> None:
     ):
         os.symlink(to, f"{dev}/{link}")
     # This run's relay socket at a private path; the folder holding every run's socket is hidden.
-    open(nr + "/run/sbx-relay.sock", "w").close()
-    mount(relay_sock, nr + "/run/sbx-relay.sock", None, MS_BIND)
+    if relay_sock:
+        open(nr + "/run/sbx-relay.sock", "w").close()
+        mount(relay_sock, nr + "/run/sbx-relay.sock", None, MS_BIND)
     sdir = nr + str(SOCK_DIR)
     if os.path.isdir(sdir):
         mount("tmpfs", sdir, "tmpfs", MS_RDONLY | MS_NOSUID | MS_NODEV, "mode=755")
@@ -502,6 +556,7 @@ def confine_files(worktree: str, relay_sock: str, sockets: list[str]) -> None:
     if not os.path.isdir(target):
         os.makedirs(target)  # under a tmpfs cover (a worktree in /tmp)
     mount(worktree, target, None, MS_BIND | MS_REC)
+    dep_how = mount_deps(nr, worktree, deps or [], scratch, dep_mode)
     # Switch root. pivot_root, not chroot (see the docstring); then the old root is detached entirely.
     pr = SYS_PIVOT_ROOT[platform.machine()]
     os.chdir(nr)
@@ -509,7 +564,7 @@ def confine_files(worktree: str, relay_sock: str, sockets: list[str]) -> None:
     _check(libc().umount2(b".", MNT_DETACH), "detaching the old root")
     os.chdir("/")
     # No DNS (after the switch, so a symlinked resolv.conf resolves inside the new root).
-    if os.path.isfile("/etc/resolv.conf"):
+    if not keep_dns and os.path.isfile("/etc/resolv.conf"):
         try:
             mount("/dev/null", "/etc/resolv.conf", None, MS_BIND)
         except SetupError:
@@ -526,6 +581,7 @@ def confine_files(worktree: str, relay_sock: str, sockets: list[str]) -> None:
             except SetupError:
                 pass
     set_readonly("/dev", recursive=False)
+    return dep_how
 
 
 class Opts:
@@ -539,6 +595,9 @@ class Opts:
         self.cmd: list[str] = []
         self.upstream: tuple[str, int] | None = None  # self-test only
         self.quiet = False
+        self.deps: list[tuple[str, str]] = []
+        self.scratch: str | None = None
+        self.dep_mode = "overlay"
 
 
 def parse(argv: list[str]) -> Opts:
@@ -551,15 +610,25 @@ def parse(argv: list[str]) -> Opts:
         raise SetupError("no command")
     it = iter(opts)
     for a in it:
-        if a in ("--worktree", "--sandbox", "--port", "--key-file", "--tool", "--lock-dir"):
+        if a in (
+            "--worktree",
+            "--sandbox",
+            "--port",
+            "--key-file",
+            "--tool",
+            "--lock-dir",
+            "--dep",
+            "--scratch",
+            "--dep-mode",
+        ):
             v = next(it, None)
             if v is None:
                 raise SetupError(f"{a} needs a value")
             if a == "--worktree":
                 o.worktree = v
             elif a == "--sandbox":
-                if v not in ("litellm-only", "off"):
-                    raise SetupError("--sandbox: litellm-only or off")
+                if v not in MODES:
+                    raise SetupError("--sandbox: " + ", ".join(MODES))
                 o.sandbox = v
             elif a == "--port":
                 if not v.isdigit() or not 0 < int(v) < 65536:
@@ -569,6 +638,25 @@ def parse(argv: list[str]) -> Opts:
                 o.key_file = v
             elif a == "--tool":
                 o.tools.append(v)
+            elif a == "--dep":
+                src, sep, name = v.rpartition(":")
+                if (
+                    not sep
+                    or not os.path.isabs(src)
+                    or not os.path.isdir(src)
+                    or not DEP_NAME_RE.fullmatch(name)
+                    or name in (".", "..")
+                ):
+                    raise SetupError("--dep: SRC:NAME, an existing absolute folder and a plain folder name")
+                o.deps.append((os.path.realpath(src), name))
+            elif a == "--scratch":
+                if not os.path.isabs(v) or not os.path.isdir(v):
+                    raise SetupError("--scratch: an existing absolute folder")
+                o.scratch = os.path.realpath(v)
+            elif a == "--dep-mode":
+                if v not in ("overlay", "ro"):
+                    raise SetupError("--dep-mode: overlay or ro")
+                o.dep_mode = v
             else:
                 o.lock.append(v)
         else:
@@ -576,6 +664,16 @@ def parse(argv: list[str]) -> Opts:
     if not o.worktree or not os.path.isabs(o.worktree) or not os.path.isdir(o.worktree):
         raise SetupError("--worktree: an existing absolute folder")
     o.worktree = os.path.realpath(o.worktree)
+    for src, name in o.deps:
+        t = os.path.join(o.worktree, name)
+        if os.path.islink(t) or not os.path.isdir(t):
+            raise SetupError(f"--dep: {name} must be an empty folder in the worktree (its mount point)")
+        if o.worktree == src or (src + "/").startswith(o.worktree + "/"):
+            raise SetupError("--dep: the dependency folder can't be inside the worktree")
+    if o.deps and o.sandbox in ("off", "litellm-only"):
+        raise SetupError("--dep needs --sandbox no-network or files-only")
+    if o.scratch and (o.scratch == o.worktree or (o.scratch + "/").startswith(o.worktree + "/")):
+        raise SetupError("--scratch can't be inside the worktree")
     return o
 
 
@@ -626,23 +724,26 @@ def sandboxed(o: Opts, env: dict[str, str]) -> int:
     """Launcher (host) -> S (new user/net/mount/pid namespaces) -> P1 (pid 1: mounts, relay) -> command."""
     if platform.system() != "Linux" or platform.machine() not in SYS_PIVOT_ROOT:
         raise SetupError(f"not supported on {platform.system()} {platform.machine()}")
-    key = read_key(o.key_file)
+    relay = o.sandbox == "litellm-only"
+    key = read_key(o.key_file) if relay else ""
     upstream = o.upstream or ("127.0.0.1", litellm_port())
     uid, gid = os.getuid(), os.getgid()
-    SOCK_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
-    os.chmod(SOCK_DIR, 0o700)
-    for old in SOCK_DIR.glob("*.sock"):  # a launcher that was SIGKILLed leaves its socket behind
-        m = re.fullmatch(r"(\d+)-[0-9a-f]+\.sock", old.name)
-        if m and not Path(f"/proc/{m.group(1)}").exists():
-            old.unlink(missing_ok=True)
-    sock_path = str(SOCK_DIR / f"{os.getpid()}-{secrets.token_hex(4)}.sock")
-    srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    old_umask = os.umask(0o177)
-    try:
-        srv.bind(sock_path)
-    finally:
-        os.umask(old_umask)
-    srv.listen(64)
+    sock_path, srv = "", None
+    if relay:
+        SOCK_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        os.chmod(SOCK_DIR, 0o700)
+        for old in SOCK_DIR.glob("*.sock"):  # a launcher that was SIGKILLed leaves its socket behind
+            m = re.fullmatch(r"(\d+)-[0-9a-f]+\.sock", old.name)
+            if m and not Path(f"/proc/{m.group(1)}").exists():
+                old.unlink(missing_ok=True)
+        sock_path = str(SOCK_DIR / f"{os.getpid()}-{secrets.token_hex(4)}.sock")
+        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        old_umask = os.umask(0o177)
+        try:
+            srv.bind(sock_path)
+        finally:
+            os.umask(old_umask)
+        srv.listen(64)
     sockets = unix_socket_paths()
     # Fork before any thread starts: CLONE_NEWUSER needs a single-threaded process.
     r, w = os.pipe()  # the reason, if setup fails inside
@@ -652,7 +753,8 @@ def sandboxed(o: Opts, env: dict[str, str]) -> int:
         os.close(r)
         try:
             die_with_parent(me)
-            srv.close()
+            if srv:
+                srv.close()
             ns_child(o, env, uid, gid, sock_path, sockets, w)
         except BaseException as e:  # noqa: BLE001 - reported through the pipe, never a traceback
             try:
@@ -663,7 +765,8 @@ def sandboxed(o: Opts, env: dict[str, str]) -> int:
         os._exit(EXIT_SETUP)
     os.close(w)
     stats = {"requests": 0, "refused": 0}
-    threading.Thread(target=host_side, args=(srv, upstream, key, stats), daemon=True).start()
+    if srv:
+        threading.Thread(target=host_side, args=(srv, upstream, key, stats), daemon=True).start()
     ref = [pid]
     forward_signals(ref)
     _, status = os.waitpid(pid, 0)
@@ -674,21 +777,23 @@ def sandboxed(o: Opts, env: dict[str, str]) -> int:
     except OSError:
         pass
     os.close(r)
-    srv.close()
-    try:
-        os.unlink(sock_path)
-    except FileNotFoundError:
-        pass
+    if srv:
+        srv.close()
+        try:
+            os.unlink(sock_path)
+        except FileNotFoundError:
+            pass
     if why:
         raise SetupError(why.decode(errors="replace"))
-    if not o.quiet:
+    if relay and not o.quiet:
         say(f"done: {stats['requests']} model call(s) relayed, {stats['refused']} refused")
     return code
 
 
 def ns_child(o: Opts, env, uid: int, gid: int, sock_path: str, sockets: list[str], w: int) -> None:
     """S: new namespaces, mapped to root inside; P1 (pid 1 of the new PID namespace) does the rest."""
-    _check(libc().unshare(CLONE_NEWUSER | CLONE_NEWNET | CLONE_NEWNS | CLONE_NEWPID), "user namespaces")
+    net = CLONE_NEWNET if o.sandbox in ("litellm-only", "no-network") else 0
+    _check(libc().unshare(CLONE_NEWUSER | net | CLONE_NEWNS | CLONE_NEWPID), "user namespaces")
     map_ids(0, uid, 0, gid)
     p1 = os.fork()
     if p1 == 0:
@@ -703,10 +808,20 @@ def ns_child(o: Opts, env, uid: int, gid: int, sock_path: str, sockets: list[str
 
 
 def pid1(o: Opts, env, uid: int, gid: int, sock_path: str, sockets: list[str], w: int) -> None:
-    lo_up()
-    confine_files(o.worktree, sock_path, sockets)
+    relay = o.sandbox == "litellm-only"
+    if o.sandbox != "files-only":
+        lo_up()
+    dep_how = confine_files(
+        o.worktree,
+        sock_path if relay else None,
+        sockets,
+        o.deps,
+        o.scratch,
+        o.dep_mode,
+        keep_dns=o.sandbox == "files-only",
+    )
     listeners = []
-    for fam, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+    for fam, host in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")) if relay else ():
         try:
             s = socket.socket(fam, socket.SOCK_STREAM)
             s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -717,10 +832,23 @@ def pid1(o: Opts, env, uid: int, gid: int, sock_path: str, sockets: list[str], w
             if fam == socket.AF_INET:
                 raise SetupError(f"the relay couldn't listen on 127.0.0.1:{o.port}") from None
     if not o.quiet:
-        say(
-            "sandboxed: only LiteLLM is reachable (model calls, signed with this run's key); files outside "
-            "the worktree are read-only; no DNS, no host sockets, no other processes"
-        )
+        if relay:
+            say(
+                "sandboxed: only LiteLLM is reachable (model calls, signed with this run's key); "
+                "files outside the worktree are read-only; no DNS, no host sockets, no other processes"
+            )
+        elif o.sandbox == "no-network":
+            say(
+                "sandboxed: no network at all; files outside the worktree are read-only; no host sockets, "
+                "no other processes"
+            )
+        else:
+            say(
+                "sandboxed: network allowed (the project opted in); files outside the worktree are "
+                "read-only; no host sockets, no other processes"
+            )
+        for (_, name), how in zip(o.deps, dep_how, strict=True):
+            say(f"dependency folder {name}: {how}")
     # Fork the command before any relay thread starts (the nested user namespace needs one thread).
     a = os.fork()
     if a == 0:
@@ -746,7 +874,8 @@ def pid1(o: Opts, env, uid: int, gid: int, sock_path: str, sockets: list[str], w
                 pass
             os._exit(EXIT_SETUP if isinstance(e, SetupError) else 127)
     os.close(w)
-    inner_relay(listeners, "/run/sbx-relay.sock")
+    if relay:
+        inner_relay(listeners, "/run/sbx-relay.sock")
     ref = [a]
     forward_signals(ref)
     code = EXIT_SETUP
@@ -892,6 +1021,79 @@ def self_test() -> dict:
     return {"available": True, "reason": None, "checks": checks}
 
 
+TEST_CHECK = r"""
+import json, os, socket
+out = {}
+def blocked(fn):
+    try:
+        fn(); return False
+    except OSError:
+        return True
+out["no_public_ip"] = blocked(lambda: socket.create_connection(("1.1.1.1", 443), 2).close())
+out["root_read_only"] = blocked(lambda: open("/etc/.sbx-selftest", "w"))
+open(".sbx-selftest", "w").write("x"); os.unlink(".sbx-selftest"); out["worktree_writable"] = True
+out["dep_readable"] = open("deps/marker").read() == "orig"
+out["dep_writable"] = not blocked(lambda: open("deps/cache.txt", "w").write("x"))
+print(json.dumps(out))
+"""
+
+
+def test_mode_check() -> dict:
+    """M4.5b: the mode Switchboard's own test runs use (no network, a dependency folder as an overlay).
+    {available, overlay, reason}. `overlay` False means dependency folders are read-only binds instead."""
+    with tempfile.TemporaryDirectory(prefix="sbx-testmode-") as td:
+        wt, dep, scratch = (os.path.join(td, n) for n in ("wt", "dep", "scratch"))
+        for d in (wt, dep, scratch, os.path.join(wt, "deps")):
+            os.mkdir(d)
+        Path(dep, "marker").write_text("orig")
+        argv = [
+            "--worktree",
+            wt,
+            "--sandbox",
+            "no-network",
+            "--dep",
+            f"{dep}:deps",
+            "--scratch",
+            scratch,
+            "--",
+            sys.executable,
+            "-I",
+            "-c",
+            TEST_CHECK,
+        ]
+        try:
+            p = subprocess.run(  # noqa: S603 - this file, fixed arguments
+                [sys.executable, "-I", str(Path(__file__).resolve()), "run", *argv],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            )
+            code, out, err = p.returncode, p.stdout, p.stderr
+        except subprocess.TimeoutExpired:
+            code, out, err = None, "", "timed out"
+        untouched = sorted(os.listdir(dep)) == ["marker"]
+    try:
+        checks = json.loads(out.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        checks = {}
+    overlay = bool(checks.pop("dep_writable", False)) and untouched and "deps: overlay" in err
+    failed = [k for k, v in checks.items() if not v]
+    if code != 0 or not checks or failed or not untouched:
+        reason = (
+            f"the check failed: {', '.join(failed)}"
+            if checks and failed
+            else "a dependency folder was changed"
+            if not untouched
+            else _setup_reason(err)
+            if code == EXIT_SETUP
+            else f"the check exited {code}"
+        )
+        return {"available": False, "overlay": False, "reason": reason}
+    return {"available": True, "overlay": overlay, "reason": None}
+
+
 def _setup_reason(err: str) -> str:
     """The launcher's own words (\"couldn't start the run: user namespaces: Operation not permitted\")."""
     for line in reversed(err.strip().splitlines()):
@@ -912,6 +1114,14 @@ def main(argv: list[str]) -> int:
                 "available": False,
                 "reason": f"the check couldn't run ({e.__class__.__name__})",
                 "checks": {},
+            }
+        try:
+            r["tests"] = test_mode_check()
+        except Exception as e:  # noqa: BLE001
+            r["tests"] = {
+                "available": False,
+                "overlay": False,
+                "reason": f"the check couldn't run ({e.__class__.__name__})",
             }
         r["launcher"] = [sys.executable, "-I", str(Path(__file__).resolve())]
         print(json.dumps(r))

@@ -10,7 +10,7 @@ import { setProjectPacks } from "@/app/jobs/actions";
 import { HOST_LABELS, type PackRow, type ProjectPacks } from "@/lib/packs-types";
 import { tPacks } from "@/i18n/packs";
 
-type Change = { enabled?: boolean; mode?: "auto" | "always" | "off"; hosts?: string[]; turn_back_on?: boolean };
+type Change = { enabled?: boolean; mode?: "auto" | "always" | "off"; hosts?: string[]; turn_back_on?: boolean; routes?: Record<string, string> };
 
 /** Settings → Projects (M4.5a): which installed packs this project uses, for which agents, and graphify's mode. */
 export function ProjectPacksBlock({ projectId, library, initial }: { projectId: number; library: PackRow[]; initial: ProjectPacks["packs"] | null }) {
@@ -25,7 +25,7 @@ export function ProjectPacksBlock({ projectId, library, initial }: { projectId: 
   const save = async (id: string, change: Change) => {
     const before = st;
     // Shown at once; put back if the router refuses.
-    if (!change.turn_back_on) setSt((cur) => ({ ...cur, [id]: { ...cur[id], ...change } as (typeof cur)[string] }));
+    if (!change.turn_back_on && !change.routes) setSt((cur) => ({ ...cur, [id]: { ...cur[id], ...change } as (typeof cur)[string] }));
     setBusy(true);
     setError(null);
     const r = await setProjectPacks(projectId, { [id]: change });
@@ -106,6 +106,38 @@ export function ProjectPacksBlock({ projectId, library, initial }: { projectId: 
                 </label>
               ))}
             </fieldset>
+            {cur.enabled && cur.steps && Object.keys(cur.steps).length > 0 && (
+              <fieldset className="grid gap-1.5" data-testid="step-routes">
+                <legend className="mb-1 font-semibold">{tPacks("project.routes")}</legend>
+                <p className="text-[0.8125rem] text-ink-muted">{tPacks("project.routesLead")}</p>
+                {Object.entries(cur.steps).map(([key, r]) => {
+                  const sel = `${ids}-${p.id}-${key}`;
+                  return (
+                    <div key={key} className="grid gap-1 sm:grid-cols-[6rem_minmax(0,1fr)] sm:items-center">
+                      <label htmlFor={sel} className="text-[0.8125rem] font-semibold">
+                        {r.label}
+                      </label>
+                      <select
+                        id={sel}
+                        value={r.pinned ?? "auto"}
+                        disabled={busy}
+                        onChange={(e) => save(p.id, { routes: { [key]: e.target.value } })}
+                        className="min-h-(--ctl) max-w-full min-w-0 rounded-control border border-hairline bg-glass-strong px-3 text-[0.8125rem]"
+                      >
+                        <option value="auto">
+                          {r.auto.length ? tPacks("project.routeAuto", { role: r.role ?? "", order: r.auto.map((a) => a.label).join(" → ") }) : tPacks("project.routeAutoNone")}
+                        </option>
+                        {r.choices.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </fieldset>
+            )}
             {p.auto === "graph" && (
               <div className="grid gap-1">
                 <p className="text-[0.8125rem] font-semibold">{tPacks("project.measuring")}</p>

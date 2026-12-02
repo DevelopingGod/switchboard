@@ -1,4 +1,4 @@
-import type { FlowStep, JobPacks, SetupEdit } from "./packs-types";
+import type { FlowStep, JobPacks, JobPhase, SetupEdit } from "./packs-types";
 /** Shapes returned by the Router API (services/router). Safe to import from client code: types only. */
 
 export type Privacy = "no-training" | "may-train" | "local" | "varies";
@@ -665,6 +665,50 @@ export interface JobView {
   flow?: string | null;
   flow_step?: FlowStep | null;
   packs?: JobPacks | null;
+  /** M4.5b: each workflow step's agent and why (ADR 0023); Switchboard's own test run (ADR 0024). */
+  phases?: JobPhase[] | null;
+  tests?: JobTests | null;
+}
+
+/** M4.5b: what the agent said about tests, in its own words, and which step said it. */
+export interface TestClaim {
+  says: "pass" | "fail" | "none" | "added" | "mentioned";
+  quote: string;
+  step?: string | null;
+  step_label?: string | null;
+}
+
+export type TestStatus = "passed" | "failed" | "no_tests" | "timeout" | "error" | "not_run" | "not_set";
+
+/** M4.5b (ADR 0024): Switchboard's run of the project's tests on the job's work. Never approves or rejects. */
+export interface JobTests {
+  state: "queued" | "running" | "done";
+  status?: TestStatus;
+  exit_code?: number | null;
+  counts?: { total?: number; passed?: number; failed?: number; errors?: number; skipped?: number; runner?: string } | null;
+  claim?: TestClaim | null;
+  mismatch?: boolean;
+  cause?: "read_only_deps" | "deps_changed" | null;
+  deps_changed?: string[];
+  ro_writes?: string[];
+  deps?: { name: string; mode: "overlay" | "read-only" }[];
+  isolation?: "sandbox" | "network-only" | "none";
+  isolation_reason?: string | null;
+  network?: boolean;
+  not_run?: string | null;
+  command?: string | null;
+  duration_ms?: number | null;
+  output?: string;
+  ran_at?: string;
+  rerun?: boolean;
+}
+
+/** M4.5b: a project's test command (Settings → Projects); `suggestion` is read from its files, never saved. */
+export interface ProjectTests {
+  command: string | null;
+  network: boolean;
+  suggestion?: { command: string; why: string } | null;
+  checked?: boolean;
 }
 
 export interface JobsPage {
@@ -701,6 +745,9 @@ export interface JobPreview {
   /** M4.5a-3 (ADR 0022): whether that agent's jobs are locked down on this machine, in words. */
   sandbox?: string | null;
   overflow?: { ready: boolean; left_usd: number | null; model: string | null };
+  /** M4.5b: a workflow's steps, each with the agent that would take it now and why. */
+  phases?: JobPhase[] | null;
+  tests?: { command: string | null; network: boolean };
 }
 
 // --- M6.5: subscription usage windows, accounts, paid overflow (ADRs 0013-0015) ---------------------------
@@ -920,6 +967,8 @@ export interface ProjectRow {
   accounts?: Record<string, string>;
   /** M4.5a-2 (ADR 0020): everything for this project stays on this machine — local agents only. */
   private?: boolean;
+  /** M4.5b (ADR 0024): the test command Switchboard runs after a job's last run. */
+  tests?: ProjectTests;
 }
 
 /** M4.5a-2: the live jobs turning Private on would end, shown before anything is stopped. */

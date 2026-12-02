@@ -27,6 +27,13 @@ after each; the last step ends at the usual diff review. graphify is used, or he
 app/packs/service.py.
 A job that is rejected, fails or is stopped loses its worktree (the branch stays); done jobs keep theirs
 until the branch is merged or more than `keep_per_project` are kept.
+
+M4.5b (ADRs 0023/0024): a workflow's steps may run on different agents. Each step's agent is chosen when the
+step starts, down its role list (config/packs.yaml) or the agent pinned in Settings → Projects, with the same
+checks as the first run (`agent_check`); `jobs.phases` and a `phase_routed` event say who and why. After the
+last run, before the diff review, Switchboard runs the project's own test command (hostprobe, a throwaway
+copy, no network) and the review shows that result next to what the agent said (app/testcheck.py). It never
+approves or rejects anything by itself.
 """
 
 from __future__ import annotations
@@ -44,7 +51,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import accounts, db, hostprobe_client, overflow, subscriptions, tool_probe, user_settings
+from app import accounts, db, hostprobe_client, overflow, subscriptions, testcheck, tool_probe, user_settings
 from app.agents import AgentDef, AgentRegistry, Level, build_run, load_agents
 from app.config import get_settings
 from app.job_output import TurnCounter, outcome
@@ -446,6 +453,10 @@ async def create(
             await overflow.check(session, float(paid_budget_usd or 0))
         except overflow.OverflowError as e:
             raise JobError(e.status, e.message) from e
+    if flow and not paid:
+        # M4.5b (ADR 0023): each step has its own ordered agents; the job's chain is all of them, so the
+        # private rule, accounts and pack setup cover every agent that may take a step.
+        chain = flow_chain(project, flow, reg, chain)
     known = [a for a in chain if a in reg.agents and (paid or not reg.agents[a].paid)]
     if not known:
         raise JobError(400, "none of these agents is in config/agents.yaml")
@@ -510,6 +521,20 @@ async def create(
     return job
 
 
+def flow_chain(project: Project, flow: str, reg: AgentRegistry, chain: list[str]) -> list[str]:
+    """Every agent that may take a step of `flow` here, propose's first. Raises when a step has none."""
+    if packs.flow_ref(flow) is None:
+        raise JobError(400, f"Unknown workflow {flow}")
+    out: list[str] = []
+    for plan in packs.phase_plans(project, flow, reg, chain):
+        if not plan.candidates:
+            raise JobError(
+                409, f"No agent can take the {plan.step_label} step: " + packs.why_phase(plan, reg, None, [])
+            )
+        out += [a for a in plan.candidates if a not in out]
+    return out
+
+
 def paid_agent(reg: AgentRegistry) -> AgentDef:
     found = next((a for a in reg.agents.values() if a.paid), None)
     if found is None:
@@ -568,6 +593,15 @@ async def preview(
     paid = paid_budget_usd is not None
     if paid:
         chain = [paid_agent(reg).id]
+    flow_problem = None
+    plans: list[Any] = []
+    if flow and not paid and packs.flow_ref(flow) is not None:
+        plans = packs.phase_plans(project, flow, reg, chain)
+        try:
+            chain = flow_chain(project, flow, reg, chain)
+        except JobError as e:
+            flow_problem = e.message
+            chain = [a for pl in plans for a in pl.candidates]
     try:
         bound = chain_accounts(reg, [a for a in chain if a in reg.agents], project)
         chain_problem = None
@@ -603,6 +637,38 @@ async def preview(
         )
         if why is None and chosen is None:
             chosen = agent
+    phases: list[dict[str, Any]] = []
+    if plans:
+        # M4.5b: who would take each step if it started now, and why (the same sentence the job page shows).
+        by_id = {r["id"]: r for r in rows}
+        for pl in plans:
+            tried, pick = [], None
+            for aid in pl.candidates:
+                r = by_id.get(aid) or {}
+                why = r.get("reason")
+                agent = reg.agents.get(aid)
+                if why is None and agent is not None:
+                    why = packs.check_flow(flow, project, agent, autonomy)
+                if why is None:
+                    pick = aid
+                    break
+                tried.append((aid, str(why)))
+            phases.append(
+                {
+                    "step": pl.step,
+                    "label": pl.step_label,
+                    "agent": pick,
+                    "agent_label": reg.label(pick) if pick else None,
+                    "role": pl.role,
+                    "source": pl.source,
+                    "order": [{"id": a, "label": reg.label(a)} for a in pl.order],
+                    "why": packs.why_phase(pl, reg, pick, tried),
+                }
+            )
+        first = phases[0]["agent"] if phases else None
+        chosen = reg.agents.get(first) if first else None
+        for r in rows:
+            r["chosen"] = r["id"] == first
     window_only = (
         chosen is None
         and bool(rows)
@@ -610,7 +676,9 @@ async def preview(
     )
     waits_until = min(waits) if window_only and waits else None
     problem = None
-    if chain_problem:
+    if flow_problem:
+        problem = flow_problem
+    elif chain_problem:
         problem = chain_problem
     elif paid and project.private:
         problem = PAID_IN_PRIVATE  # the private rule wins over "overflow is off": it is the real reason
@@ -639,6 +707,10 @@ async def preview(
         problem = "No agent can take this job now: " + "; ".join(
             f"{r['label']}: {r['reason']}" for r in rows if r["reason"]
         )
+    if not problem and phases:
+        missing = next((ph for ph in phases if ph["agent"] is None), None)
+        if missing is not None and not window_only:
+            problem = f"No agent can take the {missing['label']} step now: {missing['why']}"
     steps: list[str] = []
     if chosen is not None:
         who = chosen.label
@@ -650,16 +722,23 @@ async def preview(
         ref = packs.flow_ref(flow)
         if ref is not None:
             fpack, fflow = ref
-            steps.append(
-                f"{fpack.name} is set up inside that copy only (its files are never committed). "
-                f"Then {who} works "
-                f"through {fflow.label}, one step at a time, and you review each step before the next: "
-                + ", ".join(st.label for st in fflow.steps)
-                + "."
-            )
-        if ref is not None:
-            pass
-        elif "read_only" in level.runs:
+            if phases:
+                steps.append(
+                    f"{fpack.name} is set up inside that copy only (its files are never committed). Then "
+                    f"{fflow.label} runs one step at a time, each on the agent chosen for it when it starts, "
+                    "and you review each step before the next: "
+                    + ", ".join(f"{ph['label']} → {ph['agent_label'] or 'no agent yet'}" for ph in phases)
+                    + "."
+                )
+            else:
+                steps.append(
+                    f"{fpack.name} is set up inside that copy only (its files are never committed). "
+                    f"Then {who} works "
+                    f"through {fflow.label}, one step at a time, and you review each step before the next: "
+                    + ", ".join(st.label for st in fflow.steps)
+                    + "."
+                )
+        if ref is None and "read_only" in level.runs:
             steps.append(
                 f"{who} reads the project and writes "
                 + ("a plan" if level.approve_plan else "a report")
@@ -669,10 +748,19 @@ async def preview(
             steps.append("Nothing more happens until you approve the plan (or reject it with a note).")
         if "edit" in level.runs or ref is not None:
             steps.append(
-                f"{who} edits files in the copy and may only run test commands (such as {cmds}). "
-                "No internet, no installs, no push."
+                f"{'Each agent' if phases else who} edits files in the copy and may only run test commands "
+                f"(such as {cmds}). No internet, no installs, no push."
             )
-        if level.review == "diff":
+        if level.review == "diff" or ref is not None:
+            t = project.tests or {}
+            steps.append(
+                f"Then Switchboard runs the project's tests itself ({t['command']}) on a throwaway copy, "
+                + ("with network (you allowed it), " if t.get("network") else "with no network, ")
+                + "and shows the result next to what the agent said."
+                if t.get("command")
+                else "Switchboard won't run the tests itself: this project has no test command "
+                "(Settings → Projects)."
+            )
             steps.append(
                 "You review the changes file by file. Approving commits them on the job's branch; "
                 "rejecting throws the copy away."
@@ -687,7 +775,11 @@ async def preview(
             f"({who} doesn't report its cost)"
         )
         steps.append(f"It stops at {limit}.")
-        later = [r["label"] for r in rows[rows.index(next(r for r in rows if r["chosen"])) + 1 :]]
+        later = (
+            []
+            if phases
+            else [r["label"] for r in rows[rows.index(next(r for r in rows if r["chosen"])) + 1 :]]
+        )
         if later:
             steps.append(
                 f"If {who} can't start, {', then '.join(later)} takes the job instead "
@@ -743,6 +835,11 @@ async def preview(
         "sandbox": sandbox_line(chosen, await sandbox_facts()) if chosen and chosen.sandbox else None,
         "overflow": {"ready": ov["ready"], "left_usd": ov["left_usd"], "model": ov["model"]},
         "flow": flow or None,
+        "phases": phases or None,
+        "tests": {
+            "command": (project.tests or {}).get("command"),
+            "network": bool((project.tests or {}).get("network")),
+        },
     }
 
 
@@ -794,7 +891,20 @@ async def _maybe_start(session: AsyncSession, pc: Paperclip, job: Job) -> None:
     level = reg.levels[job.autonomy]
     project = await session.get(Project, job.project_id)
     assert project is not None
-    if job.run_index == 0 and not job.started_at:
+    step = packs.current_step(job) if job.flow and not job.paid else None
+    if step is not None and step.id not in (job.phases or {}):
+        # M4.5b (ADR 0023): a workflow step's agent is chosen when the step starts, down its own list.
+        if not await _route_phase(session, pc, job, project, step):
+            return
+    elif step is not None:
+        if job.started_at:
+            agent = reg.agents.get(job.agent)
+            if agent is not None:
+                why = await subscriptions.guard(session, reg, agent, job.account, light=False)
+                if why is not None:
+                    await _wait(session, pc, job, why.until, str(why), interrupted=False)
+                    return
+    elif job.run_index == 0 and not job.started_at:
         # Choose the agent (fallback only before the first run starts).
         clis, bwrap = await host_facts()
         reasons = []
@@ -914,6 +1024,70 @@ async def _maybe_start(session: AsyncSession, pc: Paperclip, job: Job) -> None:
     if job.run_index == 0 and not job.started_at and not await _setup_packs(session, pc, job, project):
         return  # set up in the background; the loop checks again
     await _start_run(session, pc, job, company)
+
+
+async def _route_phase(session: AsyncSession, pc: Paperclip, job: Job, project: Project, step: Any) -> bool:
+    """Choose the agent for this workflow step (M4.5b, ADR 0023). True when one was chosen; otherwise the
+    job waits for a usage window or fails with every reason, like the first run's choice."""
+    reg = load_agents()
+    level = reg.levels[job.autonomy]
+    plan = packs.phase_plan(project, job.flow or "", step.id, reg, list(job.agent_chain or []))
+    clis, bwrap = await host_facts()
+    try:
+        bound = chain_accounts(reg, [a for a in job.agent_chain or [] if a in reg.agents], project)
+    except JobError as e:
+        await _finish(session, pc, job, "failed", e.message)
+        return False
+    light = job_light(reg, job)
+    tried: list[tuple[str, str]] = []
+    waits: list[datetime | None] = []
+    chosen: AgentDef | None = None
+    acct = None
+    for aid in plan.candidates:
+        agent = reg.agents[aid]
+        acct = bound.get(agent.cli) if reg.subscription(agent) else None
+        why = await agent_check(session, reg, agent, level, project, clis, bwrap, account=acct, light=light)
+        if why is None:
+            why = packs.check_flow(job.flow, project, agent, job.autonomy)
+        if why is None:
+            chosen = agent
+            break
+        if isinstance(why, subscriptions.WindowReason):
+            waits.append(why.until)
+        tried.append((aid, str(why)))
+    text = packs.why_phase(plan, reg, chosen.id if chosen else None, tried)
+    record = {
+        "step": step.id,
+        "label": step.label,
+        "agent": chosen.id if chosen else None,
+        "role": plan.role,
+        "source": plan.source,
+        "order": list(plan.order),
+        "skipped": [{"agent": a, "reason": r} for a, r in [*plan.skipped, *tried]],
+        "why": text,
+    }
+    await event(session, job, "phase_routed", **record)
+    if chosen is None:
+        await session.commit()
+        if waits:
+            known = [w for w in waits if w is not None]
+            await _wait(
+                session,
+                pc,
+                job,
+                min(known) if known else None,
+                f"Every agent for the {step.label} step has used up its subscription window",
+                interrupted=False,
+            )
+            return False
+        await _finish(session, pc, job, "failed", f"No agent can take the {step.label} step: {text}")
+        return False
+    job.phases = {**(job.phases or {}), step.id: record}
+    job.agent = chosen.id
+    job.account = acct
+    job.cost_reported = chosen.cost == "reported"
+    await session.commit()
+    return True
 
 
 async def _setup_packs(session: AsyncSession, pc: Paperclip, job: Job, project: Project) -> bool:
@@ -1166,6 +1340,7 @@ async def _start_run(session: AsyncSession, pc: Paperclip, job: Job, company: st
         if (
             job.run_index == 0
             and not job.started_at
+            and not job.flow  # a workflow step's agents come from its own list (ADR 0023)
             and len(job.agent_chain) > job.agent_chain.index(job.agent) + 1
         ):
             # Before the first run only: try the next agent in the chain.
@@ -1256,6 +1431,9 @@ async def read_new_output(pc: Paperclip, job: Job, agent: AgentDef) -> list[dict
 
 
 async def _follow_run(session: AsyncSession, pc: Paperclip, job: Job) -> None:
+    if job.phase == "tests":  # M4.5b: Switchboard's own test run, between the last run and the diff review
+        await _follow_tests(session, pc, job)
+        return
     reg = load_agents()
     agent = reg.agents[job.agent]
     run = await pc.run(job.current_run_id) if job.current_run_id else None
@@ -1337,10 +1515,11 @@ async def _follow_run(session: AsyncSession, pc: Paperclip, job: Job) -> None:
     kind = run_kind(job, reg)
     if job.flow:  # a pack workflow: a review after every step but the last (that one is the diff review)
         job.result_text = out.text
+        await _remember_change(session, job)
         if job.run_index + 1 < run_count(job, reg):
             await _gate(session, pc, job, "step", out.text)
             return
-        await _gate(session, pc, job, "diff", out.text)
+        await _start_tests(session, pc, job)
         return
     if kind == "read_only" and level.approve_plan:
         job.plan_text = out.text
@@ -1352,7 +1531,162 @@ async def _follow_run(session: AsyncSession, pc: Paperclip, job: Job) -> None:
         job.status = "queued"  # next run (waits if the agent is busy)
         await session.commit()
         return
+    if level.review == "diff":
+        await _start_tests(session, pc, job)
+        return
     await _gate(session, pc, job, level.review, out.text)
+
+
+# --- Switchboard runs the tests (M4.5b, ADR 0024) -------------------------------------------------------
+async def _remember_change(session: AsyncSession, job: Job) -> None:
+    """After a workflow step: the change folder it wrote (`openspec/changes/<name>/`), so the next step's
+    agent — possibly another one — is told where it is. Best effort: the task falls back to a description."""
+    if (job.packs or {}).get("change"):
+        return
+    project = await session.get(Project, job.project_id)
+    if project is None:
+        return
+    try:
+        card = await packs.proposal_card(job, project)
+    except Exception:  # noqa: BLE001 - never stop a job over the card
+        log.warning("job %s: couldn't read the proposal", job.id, exc_info=True)
+        return
+    if card and not card["archived"]:
+        job.packs = {**(job.packs or {}), "change": card["dir"]}
+        await event(session, job, "proposal", change=card["change"], dir=card["dir"], tasks=card["total"])
+
+
+async def job_claim(session: AsyncSession, job: Job) -> dict[str, Any] | None:
+    """The agent's words about tests the review quotes (from every run, apply's first; app/testcheck.py)."""
+    runs = (
+        await session.scalars(
+            select(JobEvent.data)
+            .where(JobEvent.job_id == job.id, JobEvent.kind == "run_finished")
+            .order_by(JobEvent.id)
+            .limit(200)
+        )
+    ).all()
+    return testcheck.pick_claim([dict(r) for r in runs])
+
+
+async def _start_tests(session: AsyncSession, pc: Paperclip, job: Job, *, rerun: bool = False) -> None:
+    """Ask hostprobe to run the project's tests on the job's work. Without a test command, say so and go on
+    to the review. The job stays `running` (phase `tests`) until the result is in."""
+    project = await session.get(Project, job.project_id)
+    assert project is not None
+    t = project.tests or {}
+    claimed = await job_claim(session, job)
+    if not t.get("argv"):
+        job.tests = {"state": "done", "status": "not_set", "claim": claimed, "mismatch": False}
+        if not rerun:
+            await _gate(session, pc, job, "diff", job.result_text or "")
+        else:
+            await session.commit()
+        return
+    cfg = testcheck.config()
+    body = {
+        "project": project.path,
+        "slug": project.slug,
+        "job_id": job.id,
+        "base": job.base_sha,
+        "argv": t["argv"],
+        "network": bool(t.get("network")),
+        "timeout_s": cfg.timeout_s,
+        "max_copy_mb": cfg.max_copy_mb,
+        "link": list(cfg.link),
+        "dependency_files": list(cfg.dependency_files),
+    }
+    status, res = await hostprobe_client.call("POST", "/git/worktrees/test", body, timeout=60)
+    if status == 429:  # two runs going already: try again on the next loop step
+        job.tests = {"state": "queued", "rerun": rerun, "claim": claimed}
+    elif status != 200:
+        job.tests = {
+            "state": "done",
+            "status": "not_run",
+            "not_run": "Switchboard couldn't start the test run: "
+            + str(res.get("error") or f"hostprobe {status}"),
+            "claim": claimed,
+            "mismatch": False,
+            "command": t.get("command"),
+        }
+        await event(session, job, "tests_ran", status="not_run", error=res.get("error"))
+        if not rerun:
+            await _gate(session, pc, job, "diff", job.result_text or "")
+        else:
+            await session.commit()
+        return
+    else:
+        job.tests = {
+            "state": "running",
+            "task": res.get("id"),
+            "since": now().isoformat(),
+            "rerun": rerun,
+            "command": t.get("command"),
+            "claim": claimed,
+        }
+        await event(session, job, "tests_started", command=t.get("command"), network=bool(t.get("network")))
+    if not rerun:
+        job.phase = "tests"
+        job.current_run_id = None
+    await session.commit()
+
+
+async def _follow_tests(session: AsyncSession, pc: Paperclip, job: Job) -> None:
+    t = dict(job.tests or {})
+    rerun = bool(t.get("rerun"))
+    if t.get("state") == "queued" or not t.get("task"):
+        await _start_tests(session, pc, job, rerun=rerun)
+        return
+    if t.get("state") != "running":
+        return
+    status, res = await hostprobe_client.call("GET", f"/tests/tasks/{t['task']}", timeout=20)
+    if status == 404:  # hostprobe restarted: run them again
+        await _start_tests(session, pc, job, rerun=rerun)
+        return
+    if status != 200:
+        return  # hostprobe busy or down: ask again on the next step
+    if res.get("state") == "running":
+        since = datetime.fromisoformat(t["since"]) if t.get("since") else now()
+        if now() - since <= timedelta(seconds=testcheck.config().timeout_s + 300):
+            return
+        res = {"state": "failed", "error": "the test run didn't report back in time"}
+    if res.get("state") == "ok":
+        result = testcheck.interpret(res.get("result") or {}, t.get("claim"))
+    else:
+        result = {
+            "state": "done",
+            "status": "not_run",
+            "not_run": res.get("error") or "the test run failed",
+            "claim": t.get("claim"),
+            "mismatch": False,
+            "command": t.get("command"),
+        }
+    result["ran_at"] = now().isoformat()
+    job.tests = result
+    await event(
+        session,
+        job,
+        "tests_ran",
+        status=result["status"],
+        counts=result.get("counts"),
+        mismatch=result.get("mismatch"),
+        cause=result.get("cause"),
+        isolation=result.get("isolation"),
+        command=result.get("command"),
+    )
+    if job.status == "running" and job.phase == "tests":
+        await _gate(session, pc, job, "diff", job.result_text or "")
+        return
+    await session.commit()
+
+
+async def rerun_tests(session: AsyncSession, pc: Paperclip, job: Job) -> None:
+    """ "Run tests again" on the diff review (the agent isn't involved; the job stays where it is)."""
+    if job.status != "needs_approval" or job.gate != "diff" or job.worktree_removed or not job.worktree_path:
+        raise JobError(409, "Tests can be run again only while the changes wait for your review")
+    if (job.tests or {}).get("state") in ("running", "queued"):
+        raise JobError(409, "The tests are already running")
+    await _start_tests(session, pc, job, rerun=True)
 
 
 async def run_seconds(session: AsyncSession, job: Job, current_started: Any) -> float:
@@ -1381,6 +1715,22 @@ async def _record(
     """Write the run's cost (idempotent per run) and add it to the job's totals."""
     out = outcome(agent, run, counter)
     ext = f"paperclip-run:{run.get('id')}"
+    # M4.5b: what this run said about tests, in its own words, and which step it was (app/testcheck.py)
+    step = packs.current_step(job) if job.flow else None
+    try:
+        claimed = testcheck.claim(out.text)
+    except ValueError:  # a broken config/tests.yaml never stops a job; the review says it couldn't tell
+        log.warning("job %s: config/tests.yaml can't be read", job.id, exc_info=True)
+        claimed = None
+    said: dict[str, Any] = {
+        "claim": claimed,
+        "run_index": job.run_index,
+        **(
+            {"step": step.id, "step_label": step.label, "reports_tests": step.reports_tests}
+            if step is not None
+            else {}
+        ),
+    }
     if job.paid:
         # Paid overflow: LiteLLM's spend log is the cost (the ingester files it under this job), so no row
         # here, or the tokens would count twice. The money is added to the job when its key is revoked.
@@ -1405,6 +1755,7 @@ async def _record(
                 paid=True,
                 started=run.get("startedAt"),
                 finished=run.get("finishedAt"),
+                **said,
             )
             await session.commit()
         return out
@@ -1450,6 +1801,7 @@ async def _record(
             denied=list(out.denied),
             started=run.get("startedAt"),
             finished=run.get("finishedAt"),
+            **said,
         )
     return out
 
@@ -1503,6 +1855,8 @@ async def waiting_since(session: AsyncSession, job: Job) -> datetime | None:
 async def _check_approval(session: AsyncSession, pc: Paperclip, job: Job) -> None:
     """An approval decided in Paperclip's own UI counts too. A job left waiting longer than the approval
     expiry (Settings, default 24 h) is stopped with a plain reason, so it doesn't hold a worktree forever."""
+    if (job.tests or {}).get("state") in ("running", "queued"):  # "Run tests again" on the review
+        await _follow_tests(session, pc, job)
     hours = await approval_expiry_h(session)
     since = await waiting_since(session, job)
     if hours and since and now() - since > timedelta(hours=hours):
@@ -1916,10 +2270,25 @@ async def reroute(session: AsyncSession, pc: Paperclip, job: Job, agent_id: str)
     clis, bwrap = await host_facts()
     assert project is not None
     why = await agent_check(session, reg, agent, reg.levels[job.autonomy], project, clis, bwrap, account=acct)
+    if why is None and job.flow:
+        why = packs.check_flow(job.flow, project, agent, job.autonomy)
     if why:
         raise JobError(409, str(why))
     await _decline_paperclip_approval(pc, job, f"Moved to {agent.label} in Switchboard")
     previous = job.agent
+    step = packs.current_step(job) if job.flow else None
+    if step is not None:  # your choice for this step stands; later steps are still routed as usual
+        job.phases = {
+            **(job.phases or {}),
+            step.id: {
+                **((job.phases or {}).get(step.id) or {}),
+                "step": step.id,
+                "label": step.label,
+                "agent": agent.id,
+                "source": "you",
+                "why": f"You moved the {step.label} step to {agent.label} while it waited for a usage limit.",
+            },
+        }
     job.agent, job.account = agent.id, acct
     job.agent_chain = [*job.agent_chain, agent.id] if agent.id not in job.agent_chain else job.agent_chain
     job.cost_reported = job.cost_reported and agent.cost == "reported"

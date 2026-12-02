@@ -6,7 +6,7 @@ import { EmptyState } from "@/components/kit/EmptyState";
 import { GlassPanel } from "@/components/kit/GlassPanel";
 import { ProjectsScreen } from "@/components/jobs/ProjectsScreen";
 import { routerGet, routerGetAdmin } from "@/lib/server/router";
-import type { AccountsResponse, AgentsResponse, ProjectRow, ProjectWorktrees, SettingsView } from "@/lib/router-types";
+import type { AccountsResponse, AgentsResponse, ProjectRow, ProjectTests, ProjectWorktrees, SettingsView } from "@/lib/router-types";
 import type { PackLibrary, ProjectPacks } from "@/lib/packs-types";
 import { t } from "@/i18n/strings";
 import { tJobs } from "@/i18n/jobs";
@@ -47,6 +47,17 @@ export default async function Page() {
         ),
       )
     : {};
+  // M4.5b: each project's test command and a suggestion read from its files (hostprobe; never saved by itself).
+  const projectTests = projects.ok
+    ? Object.fromEntries(
+        await Promise.all(
+          projects.data.projects.map(async (p) => {
+            const r = await routerGetAdmin<ProjectTests>(`/projects/${p.id}/tests`);
+            return [p.id, r.ok ? r.data : null] as const;
+          }),
+        ),
+      )
+    : {};
   return (
     <div className="mx-auto grid max-w-[60rem] gap-6">
       <header className="grid gap-3">
@@ -67,6 +78,7 @@ export default async function Page() {
           accounts={accounts.ok ? accounts.data.clis : []}
           library={library.ok ? library.data.packs : null}
           projectPacks={projectPacks}
+          projectTests={projectTests}
           hasLocalAgent={hasLocalAgent}
         />
       ) : (
