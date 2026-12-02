@@ -1,0 +1,54 @@
+{
+ "lock_version": 1,
+ "kind": "binary",
+ "spec": {
+  "id": "ripgrep",
+  "name": "ripgrep",
+  "trust": "verified",
+  "source": "github:BurntSushi/ripgrep@15.1.0",
+  "scope": [
+   "project"
+  ],
+  "bins": {
+   "rg": "rg"
+  },
+  "detect": [
+   "rg",
+   "--version"
+  ],
+  "binary": {
+   "linux_x86_64": {
+    "asset": "ripgrep-15.1.0-x86_64-unknown-linux-musl.tar.gz",
+    "member": "ripgrep-15.1.0-x86_64-unknown-linux-musl/rg"
+   },
+   "linux_aarch64": {
+    "asset": "ripgrep-15.1.0-aarch64-unknown-linux-gnu.tar.gz",
+    "member": "ripgrep-15.1.0-aarch64-unknown-linux-gnu/rg"
+   }
+  }
+ },
+ "package": "BurntSushi/ripgrep",
+ "version": "15.1.0",
+ "binary": {
+  "targets": {
+   "linux_aarch64": {
+    "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-aarch64-unknown-linux-gnu.tar.gz",
+    "sha256": "2b661c6ef508e902f388e9098d9c4c5aca72c87b55922d94abdba830b4dc885e",
+    "size": 1869959,
+    "published_sha256": true,
+    "member": "ripgrep-15.1.0-aarch64-unknown-linux-gnu/rg",
+    "member_sha256": "968cabe8efed72fd8fd482cb76b6084fcb695fc5293af7fb62296b02f487fb69",
+    "member_size": 4543848
+   },
+   "linux_x86_64": {
+    "url": "https://github.com/BurntSushi/ripgrep/releases/download/15.1.0/ripgrep-15.1.0-x86_64-unknown-linux-musl.tar.gz",
+    "sha256": "1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599",
+    "size": 2263077,
+    "published_sha256": true,
+    "member": "ripgrep-15.1.0-x86_64-unknown-linux-musl/rg",
+    "member_sha256": "ebeaf56f8a25e102e9419933423738b3a2a613a444fd749d695e15eba53f71f2",
+    "member_size": 5445512
+   }
+  }
+ }
+}

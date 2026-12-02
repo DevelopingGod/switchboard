@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import urllib.parse
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,8 @@ import yaml
 from app.config import get_settings
 
 RUNNERS = {"claude_local", "process"}
+SANDBOX_MODES = {"litellm-only"}
+LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 PERMISSION_STYLES = {"claude", "codex", "opencode"}
 RUN_KINDS = ("read_only", "edit", "full")
 REVIEWS = {"result", "diff"}
@@ -101,6 +104,11 @@ class AgentDef:
     # M4.5a-2 (ADR 0021): what the UI must say about this agent before you rely on it (a small local
     # model is a weak agent). Shown on the hire card and in the New-job preview.
     weak: str | None = None
+    # M4.5a-3 (ADR 0022): `sandbox: litellm-only` runs the agent inside hostprobe's launcher sandbox (LiteLLM
+    # the only reachable address) wherever the machine supports it; `tools` are tool packs (ripgrep) the
+    # launcher re-hashes and puts first on the run's PATH.
+    sandbox: str | None = None
+    tools: tuple[str, ...] = ()
     edited: bool = False  # a built-in agent with saved changes ("Reset to default" removes them)
 
     @property
@@ -378,7 +386,10 @@ def parse(data: dict[str, Any]) -> AgentRegistry:
             paid=bool(a.get("paid")),
             local=bool(a.get("local")),
             weak=(str(a["weak"]).strip() if a.get("weak") else None),
+            sandbox=a.get("sandbox"),
+            tools=tuple(str(t) for t in (a.get("tools") or ())),
         )
+        _check_launcher(agents[aid], defaults)
         if agents[aid].paid and (runner != "process" or a.get("permissions") != "opencode"):
             raise AgentsConfigError(
                 f"agents.yaml {aid}: a paid agent runs OpenCode through LiteLLM (process)"
@@ -396,6 +407,28 @@ def parse(data: dict[str, Any]) -> AgentRegistry:
     if not agents:
         raise AgentsConfigError("agents.yaml: no agents")
     return AgentRegistry(defaults, levels, agents, clis=clis)
+
+
+def _check_launcher(a: AgentDef, d: Defaults) -> None:
+    """`sandbox` and `tools` (M4.5a-3): only for an OpenCode process agent with its own per-run key."""
+    if a.sandbox is not None:
+        if a.sandbox not in SANDBOX_MODES:
+            raise AgentsConfigError(f"agents.yaml {a.id}.sandbox: one of {', '.join(sorted(SANDBOX_MODES))}")
+        if not (a.local or a.paid) or a.runner != "process":
+            raise AgentsConfigError(
+                f"agents.yaml {a.id}.sandbox: only for an agent with its own per-run LiteLLM key "
+                "(local or paid)"
+            )
+        if urllib.parse.urlparse(d.litellm_base_url).hostname not in LOOPBACK:
+            raise AgentsConfigError(
+                f"agents.yaml {a.id}.sandbox: needs defaults.overflow.litellm_base_url on this machine's "
+                "loopback (the sandbox's relay listens there)"
+            )
+    for t in a.tools:
+        if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,40}", t):
+            raise AgentsConfigError(f"agents.yaml {a.id}.tools: {t!r} is not a pack id")
+    if a.tools and a.runner != "process":
+        raise AgentsConfigError(f"agents.yaml {a.id}.tools: only for a process runner")
 
 
 def _not_local_only(model: object) -> str | None:
@@ -616,6 +649,8 @@ def build_run(
     overflow: dict[str, str] | None = None,
     extra_env: dict[str, str] | None = None,
     extra_allowed: list[str] | None = None,
+    launcher: list[str] | None = None,
+    sandboxed: bool = False,
 ) -> RunSpec:
     """The complete Paperclip adapter config for one run. Always complete: Paperclip's reads are redacted,
     so the router never edits what it read back (docs/m4a.md).
@@ -624,7 +659,10 @@ def build_run(
     vendor CLI uses that login (nothing in it is read or copied). `overflow` = {key_file, model} for the paid
     agent: OpenCode reads the LiteLLM key from that file (`{file:...}`), so the key never enters Paperclip's
     config (ADR 0015). `extra_env` / `extra_allowed` (M4.5a, ADR 0018): the run's PATH with the job's pack
-    wrappers first, and the pack commands the agent may run (prefixes, like `allowed_commands`)."""
+    wrappers first, and the pack commands the agent may run (prefixes, like `allowed_commands`).
+    `launcher` (M4.5a-3, ADR 0022) is hostprobe's agent launcher argv (from /hw): an agent with `tools` or
+    `sandbox` starts through it. `sandboxed` is whether /hw's self-test passed: only then is the run locked
+    down; otherwise it runs as before and the UI says so."""
     if kind not in agent.profiles:
         raise KeyError(f"{agent.label} has no {kind} profile")
     if agent.paid and not overflow:
@@ -655,6 +693,8 @@ def build_run(
             bash: dict[str, str] = {"*": "deny"}
             bash.update({f"{c}*": "allow" for c in commands})
             perm = {"edit": "allow", "bash": bash, "webfetch": "deny", "websearch": "deny"}
+        if agent.local:  # M4.5a-3: OpenCode's own guard for paths outside the worktree, on top of the sandbox
+            perm["external_directory"] = "deny"
         content: dict[str, Any] = {"permission": perm}
         if (agent.paid or agent.local) and overflow:
             content["provider"] = {
@@ -669,11 +709,12 @@ def build_run(
                 }
             }
         if agent.local:
-            # M4.5a-2 (ADR 0021): nothing of OpenCode's own reaches out. Every name here was read out of
-            # the installed 1.19.6 binary, not guessed: `share` takes "manual" | "auto" | "disabled",
-            # `autoupdate` takes false | "notify", and the env flags are its own. With these set and a
-            # fresh HOME, a run fetched nothing at all — measured inside a sandbox where LiteLLM was the
-            # only reachable address (docs/m45a2.md).
+            # M4.5a-2 (ADR 0021): OpenCode's own reaching-out, off. Every name here was read out of the
+            # installed 1.19.6 binary, not guessed: `share` takes "manual" | "auto" | "disabled",
+            # `autoupdate` takes false | "notify", and the env flags are its own. They are not enough on
+            # their own (M4.5a-3, docs/m45a3.md): OpenCode still installs its npm plugin into every config
+            # folder it can write, and downloads ripgrep when none is on PATH. The launcher closes both: a
+            # read-only config folder (`--lock-dir`) and the ripgrep tool pack first on PATH (`--tool`).
             content["share"] = "disabled"
             content["autoupdate"] = False
             env.update(
@@ -742,4 +783,28 @@ def build_run(
         if agent.model:
             cfg["model"] = agent.model
         return RunSpec("claude_local", cfg, instructions)
-    return RunSpec("process", {**common, "command": agent.command, "args": args}, instructions)
+    command = agent.command
+    if agent.tools or agent.sandbox:
+        if not launcher:
+            raise KeyError(
+                f"{agent.label} starts through hostprobe's launcher, and hostprobe isn't answering"
+            )
+        pre = [
+            "run",
+            "--worktree",
+            worktree,
+            "--sandbox",
+            "litellm-only" if agent.sandbox and sandboxed else "off",
+        ]
+        if agent.sandbox and sandboxed:
+            u = urllib.parse.urlparse(d.litellm_base_url)
+            pre += ["--port", str(u.port or (443 if u.scheme == "https" else 80))]
+            if overflow:
+                pre += ["--key-file", overflow["key_file"]]
+        for t in agent.tools:
+            pre += ["--tool", t]
+        if agent.local and agent.permissions == "opencode":
+            # A read-only OpenCode config folder: its npm plugin install returns early (docs/m45a3.md).
+            pre += ["--lock-dir", f"{worktree}/.switchboard/home/.config/opencode"]
+        command, args = launcher[0], [*launcher[1:], *pre, "--", str(agent.command), *args]
+    return RunSpec("process", {**common, "command": command, "args": args}, instructions)

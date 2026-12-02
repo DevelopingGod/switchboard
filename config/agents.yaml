@@ -192,6 +192,12 @@ agents:
     weak: >-
       Small local models are weak agents. This one runs entirely on your machine, which is the point, but
       expect it to need more tries than a cloud agent — and read the diff before you approve it.
+    # M4.5a-3 (ADR 0022): every run starts through hostprobe's launcher. Where the machine supports it (user
+    # namespaces; checked by /hw, never assumed), LiteLLM is the only address the run can reach and files
+    # outside its worktree are read-only. Its search tool is the ripgrep pack (Connections → Workflow packs),
+    # re-hashed before each run, so OpenCode never downloads one.
+    sandbox: litellm-only
+    tools: [ripgrep]
     profiles:
       read_only: [run, --format, json, -m, "{model}", --dir, "{worktree}", "{prompt}"]
       edit: [run, --format, json, -m, "{model}", --dir, "{worktree}", "{prompt}"]

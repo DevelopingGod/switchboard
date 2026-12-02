@@ -194,9 +194,7 @@ async def set_accounts(
 
 
 @router.get("/projects/{project_id}/private-impact")
-async def private_impact(
-    project_id: int, session: AsyncSession = Depends(get_session)
-) -> dict[str, Any]:
+async def private_impact(project_id: int, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
     """What turning Private on would do to this project's live jobs (ADR 0020). The switch shows this
     list and asks before anything is stopped."""
     p = await session.get(Project, project_id)

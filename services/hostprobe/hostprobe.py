@@ -50,6 +50,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -286,6 +287,41 @@ def parse_meminfo(text: str) -> int | None:
     return int(m.group(1)) // 1024 if m else None
 
 
+SANDBOX_LAUNCHER = Path(__file__).resolve().parent / "sandbox.py"
+SANDBOX_CHECK_TIMEOUT_S = 45
+
+
+def sandbox_check() -> dict:
+    """M4.5a-3 (ADR 0022): the agent launcher's own self-test, which runs the real mechanism end to end
+    (namespaces, the filesystem view, the relay and its key swap) against a stand-in for LiteLLM. Detected,
+    never assumed. `launcher` is the argv every `opencode-local` run starts with."""
+    launcher = [sys.executable, "-I", str(SANDBOX_LAUNCHER)]
+    env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "HOME": str(Path.home())}
+    try:
+        r = subprocess.run(  # noqa: S603 - this repo's launcher, fixed argv
+            [*launcher, "self-test"],
+            capture_output=True,
+            text=True,
+            timeout=SANDBOX_CHECK_TIMEOUT_S,
+            stdin=subprocess.DEVNULL,
+            env=env,
+            check=False,
+        )
+        data = json.loads((r.stdout or "").strip().splitlines()[-1])
+        if not isinstance(data, dict):
+            raise ValueError
+    except subprocess.TimeoutExpired:
+        data = {"available": False, "reason": "the sandbox check timed out"}
+    except (OSError, ValueError, IndexError):
+        data = {"available": False, "reason": "the sandbox check couldn't run"}
+    return {
+        "available": data.get("available") is True,
+        "reason": data.get("reason") if data.get("available") is not True else None,
+        "checks": data.get("checks") or {},
+        "launcher": launcher,
+    }
+
+
 def probe_hw() -> dict:
     smi = which("nvidia-smi", NVIDIA_SMI_DIRS)
     gpu, vram, err = None, None, None
@@ -309,6 +345,8 @@ def probe_hw() -> dict:
         "error": err,
         # M4a: level 3 jobs run only inside the bwrap sandbox (never unsandboxed).
         "bwrap": which("bwrap", ["/usr/bin", "/usr/local/bin", "/bin"]) is not None,
+        # M4.5a-3: whether `opencode-local` runs can be locked down to LiteLLM (and the launcher's argv).
+        "sandbox": sandbox_check(),
     }
 
 

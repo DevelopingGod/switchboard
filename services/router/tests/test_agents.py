@@ -221,6 +221,8 @@ def test_the_local_agent_talks_only_to_litellm_and_keeps_its_state_in_the_worktr
         task="Add multiply",
         budget_left_usd=None,
         overflow={"key_file": "/home/you/.switchboard/overflow/opencode-local.key", "model": "local-agent"},
+        launcher=LAUNCHER,
+        sandboxed=True,
     )
     cfg = spec.adapter_config
     env = cfg["env"]
@@ -246,6 +248,75 @@ def test_the_local_agent_talks_only_to_litellm_and_keeps_its_state_in_the_worktr
     assert provider["options"]["apiKey"] == "{file:/home/you/.switchboard/overflow/opencode-local.key}"
     assert "sk-" not in env["OPENCODE_CONFIG_CONTENT"]
     assert "switchboard/local-agent" in cfg["args"]
+
+
+LAUNCHER = ["/usr/bin/python3", "-I", "/home/you/switchboard/services/hostprobe/sandbox.py"]
+KEY = "/home/you/.switchboard/overflow/opencode-local.key"
+
+
+def _local_run(**kw):
+    reg = load_agents()
+    return build_run(
+        reg,
+        reg.agent("opencode-local"),
+        "edit",
+        worktree=WT,
+        task="Add multiply",
+        budget_left_usd=None,
+        overflow={"key_file": KEY, "model": "local-agent"},
+        **kw,
+    )
+
+
+def test_the_local_agent_runs_inside_the_launcher_sandbox_where_it_is_available():
+    """M4.5a-3 (ADR 0022): the launcher's argv, then `--`, then OpenCode's own argv, unchanged."""
+    cfg = _local_run(launcher=LAUNCHER, sandboxed=True).adapter_config
+    assert cfg["command"] == "/usr/bin/python3"
+    args = cfg["args"]
+    i = args.index("--")
+    pre, rest = args[:i], args[i + 1 :]
+    assert pre[:3] == LAUNCHER[1:] + ["run"]
+    assert pre[pre.index("--worktree") + 1] == WT
+    assert pre[pre.index("--sandbox") + 1] == "litellm-only"
+    assert pre[pre.index("--port") + 1] == "4000"  # the port in agents.yaml's litellm_base_url
+    assert pre[pre.index("--key-file") + 1] == KEY  # a path; the key itself never enters the argv
+    assert pre[pre.index("--tool") + 1] == "ripgrep"
+    assert pre[pre.index("--lock-dir") + 1] == f"{WT}/.switchboard/home/.config/opencode"
+    assert rest[:2] == ["opencode", "run"]
+    assert not any(a.startswith("sk-") for a in args)
+    content = json.loads(cfg["env"]["OPENCODE_CONFIG_CONTENT"])
+    assert content["permission"]["external_directory"] == "deny"
+
+
+def test_without_the_sandbox_the_local_agent_still_gets_its_tool_and_a_read_only_config_folder():
+    """Where /hw's self-test fails, the run isn't locked down (and the UI says so), but the npm and ripgrep
+    downloads stay closed: they don't depend on the sandbox (docs/m45a3.md)."""
+    args = _local_run(launcher=LAUNCHER, sandboxed=False).adapter_config["args"]
+    pre = args[: args.index("--")]
+    assert pre[pre.index("--sandbox") + 1] == "off"
+    assert "--port" not in pre and "--key-file" not in pre
+    assert "--tool" in pre and "--lock-dir" in pre
+
+
+def test_the_local_agent_needs_hostprobes_launcher():
+    with pytest.raises(KeyError, match="hostprobe"):
+        _local_run()
+
+
+@pytest.mark.parametrize(
+    ("agent", "patch", "match"),
+    [
+        ("opencode-local", {"sandbox": "everything"}, "sandbox: one of litellm-only"),
+        ("opencode-local", {"tools": ["../rg"]}, "is not a pack id"),
+        ("codex", {"sandbox": "litellm-only"}, "own per-run LiteLLM key"),
+        ("claude-code", {"tools": ["ripgrep"]}, "only for a process runner"),
+    ],
+)
+def test_the_loader_refuses_a_bad_sandbox_or_tool(agent, patch, match):
+    d = copy.deepcopy(raw())
+    d["agents"][agent].update(patch)
+    with pytest.raises(AgentsConfigError, match=match):
+        parse(d)
 
 
 def test_the_local_agent_refuses_to_run_without_its_per_run_key():

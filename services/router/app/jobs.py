@@ -128,6 +128,52 @@ async def host_facts() -> tuple[dict[str, Any], bool | None]:
     return clis, bwrap
 
 
+async def sandbox_facts() -> dict[str, Any] | None:
+    """hostprobe's /hw `sandbox` (M4.5a-3, ADR 0022): {available, reason, launcher}, from the launcher's own
+    self-test (cached by hostprobe). None when hostprobe isn't answering."""
+    ok, hw, _ = await hostprobe_client.probe("/hw", timeout=60)
+    sb = (hw or {}).get("sandbox") if ok and hw else None
+    if not isinstance(sb, dict) or not isinstance(sb.get("launcher"), list) or not sb["launcher"]:
+        return None
+    return sb
+
+
+def sandbox_line(agent: AgentDef, sb: dict[str, Any] | None) -> str | None:
+    """What the UI says about an agent's lock-down, in one place (fleet card, New-job preview, Status).
+    Exactly what is enforced; never more (ADR 0022 lists what isn't)."""
+    if not agent.sandbox:
+        return None
+    if sb is None:
+        return "Can't check whether this agent's jobs can be locked down (hostprobe isn't answering)."
+    if sb.get("available") is True:
+        return (
+            "Locked down: its jobs can reach LiteLLM for model calls and nothing else (no other address, "
+            "no DNS, no sockets or Windows programs), and only the job's worktree is writable. It can "
+            "still read your files; they stay on this machine."
+        )
+    return (
+        f"Not locked down on this machine ({sb.get('reason') or 'the sandbox check failed'}): its jobs "
+        "have your normal network. OpenCode's own permissions (test commands only, no web tools) and the "
+        "run's key (the local model only) are what limit them."
+    )
+
+
+async def tools_missing(agent: AgentDef) -> str | None:
+    """M4.5a-3: why an agent's tool packs (ripgrep) aren't ready, or None. The launcher re-hashes them
+    before each run; this is the cheap check for the preview and the fleet card."""
+    if not agent.tools:
+        return None
+    inst = await packs.installed()
+    if not inst.get("reachable"):
+        return f"Can't check {agent.label}'s tools (hostprobe isn't answering)"
+    reg = packs.load()
+    missing = [t for t in agent.tools if not ((inst.get("packs") or {}).get(t) or {}).get("current")]
+    if not missing:
+        return None
+    names = ", ".join((reg.get(t).name if reg.get(t) else t) for t in missing)
+    return f"{agent.label} needs the {names} tool pack: install it in Connections → Workflow packs"
+
+
 def month_start() -> datetime:
     t = now()
     return t.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
@@ -203,6 +249,9 @@ async def agent_check(
                 f"{agent.label} needs a local agent model: your local-model profile has none "
                 "(Settings → Local models)."
             )
+    why_tools = await tools_missing(agent)
+    if why_tools:
+        return why_tools
     if agent.paid and not paid:
         return f"{agent.label} runs only when you confirm paid overflow for a job"
     if paid and not agent.paid:
@@ -623,6 +672,9 @@ async def preview(
                 f"{who} edits files in the copy and may only run test commands (such as {cmds}). "
                 "No internet, no installs, no push."
             )
+        line = sandbox_line(chosen, await sandbox_facts()) if chosen.sandbox else None
+        if line:
+            steps.append(line)
         if level.review == "diff":
             steps.append(
                 "You review the changes file by file. Approving commits them on the job's branch; "
@@ -1051,6 +1103,21 @@ async def _start_run(session: AsyncSession, pc: Paperclip, job: Job, company: st
         if not account_home:
             await _finish(session, pc, job, "failed", f"Couldn't find the folder of account “{job.account}”")
             return
+    launcher, sandboxed = None, False
+    if agent.tools or agent.sandbox:
+        # M4.5a-3 (ADR 0022): decided before the run starts, from the launcher's own self-test.
+        sb = await sandbox_facts()
+        if sb is None:
+            await _finish(
+                session, pc, job, "failed", f"{agent.label} starts through hostprobe, which isn't answering"
+            )
+            return
+        launcher = [str(x) for x in sb["launcher"]]
+        sandboxed = bool(agent.sandbox) and sb.get("available") is True
+        if agent.sandbox:
+            await event(
+                session, job, "sandbox", enforced=sandboxed, reason=sb.get("reason"), run_index=job.run_index
+            )
     ov = None
     if agent.paid:
         try:
@@ -1089,6 +1156,8 @@ async def _start_run(session: AsyncSession, pc: Paperclip, job: Job, company: st
         overflow=ov,
         extra_env=extra_env,
         extra_allowed=packs.allowed_commands(job),
+        launcher=launcher,
+        sandboxed=sandboxed,
     )
     try:
         pid = await ensure_agent(
@@ -1847,9 +1916,7 @@ async def reroute(session: AsyncSession, pc: Paperclip, job: Job, agent_id: str)
     acct = accounts.resolve(reg, agent, project)
     clis, bwrap = await host_facts()
     assert project is not None
-    why = await agent_check(
-        session, reg, agent, reg.levels[job.autonomy], project, clis, bwrap, account=acct
-    )
+    why = await agent_check(session, reg, agent, reg.levels[job.autonomy], project, clis, bwrap, account=acct)
     if why:
         raise JobError(409, str(why))
     await _decline_paperclip_approval(pc, job, f"Moved to {agent.label} in Switchboard")

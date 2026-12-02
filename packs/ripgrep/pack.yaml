@@ -1,0 +1,24 @@
+# ripgrep (M4.5a-3, ADR 0022): a tool pack, not a workflow. OpenCode's file search (its glob and grep tools) runs
+# ripgrep; with none on PATH it downloads one from GitHub at run time (read out of the 1.19.6 binary), which a
+# sandboxed run can't do and an unsandboxed one shouldn't (docs/m45a3.md). Installed here once, hash-locked: the
+# release tarball's sha256 and the sha256 of the `rg` inside it. The agent launcher re-hashes it before every run
+# of an agent that lists it under `tools:` in config/agents.yaml. The asset names are the ones OpenCode itself
+# picks. Regenerate the lock after any change: python3 scripts/pack-lock.py ripgrep
+id: ripgrep
+name: ripgrep
+summary: The file search the local agent uses. Installed here, hash-locked, so its jobs never download it.
+trust: verified
+homepage: https://github.com/BurntSushi/ripgrep
+repository: https://github.com/BurntSushi/ripgrep
+license: MIT OR Unlicense
+source: github:BurntSushi/ripgrep@15.1.0
+scope: [project]
+bins: { rg: rg }
+detect: [rg, --version]
+binary:
+  linux_x86_64:
+    asset: ripgrep-15.1.0-x86_64-unknown-linux-musl.tar.gz
+    member: ripgrep-15.1.0-x86_64-unknown-linux-musl/rg
+  linux_aarch64:
+    asset: ripgrep-15.1.0-aarch64-unknown-linux-gnu.tar.gz
+    member: ripgrep-15.1.0-aarch64-unknown-linux-gnu/rg

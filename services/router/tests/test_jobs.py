@@ -311,6 +311,13 @@ class FakeHost:
         self.codex: dict = {"found": False}
         self.codex_calls: list[dict] = []
         self.packs: list[dict] = []  # M4.5a: hostprobe's pack store listing
+        # M4.5a-3: the ripgrep tool pack (opencode-local's search) and the launcher's self-test (/hw)
+        self.ripgrep = True
+        self.sandbox: dict = {
+            "available": True,
+            "reason": None,
+            "launcher": ["/usr/bin/python3", "-I", "/home/user/switchboard/services/hostprobe/sandbox.py"],
+        }
 
     def install(self, m):
         m.get(f"{HP}/cli").mock(
@@ -330,7 +337,9 @@ class FakeHost:
             )
         )
         m.get(f"{HP}/hw").mock(
-            side_effect=lambda r: httpx.Response(200, json={"vram_mb": 4096, "bwrap": self.bwrap})
+            side_effect=lambda r: httpx.Response(
+                200, json={"vram_mb": 4096, "bwrap": self.bwrap, "sandbox": self.sandbox}
+            )
         )
         m.get(f"{HP}/health").respond(200, json={"status": "ok"})
         m.post(f"{HP}/git/inspect").mock(
@@ -367,7 +376,16 @@ class FakeHost:
         m.get(url__regex=rf"{HP}/packs(\?.*)?$").mock(
             side_effect=lambda r: httpx.Response(
                 200,
-                json={"packs": self.packs, "service_path": "/usr/bin:/bin", "store": "~/.switchboard/packs"},
+                json={
+                    "packs": self.packs
+                    + (
+                        [{"id": "ripgrep", "current": "15.1.0", "previous": None, "versions": ["15.1.0"]}]
+                        if self.ripgrep and not any(p.get("id") == "ripgrep" for p in self.packs)
+                        else []
+                    ),
+                    "service_path": "/usr/bin:/bin",
+                    "store": "~/.switchboard/packs",
+                },
             )
         )
         m.get(url__regex=rf"{HP}/git/worktrees\?").mock(

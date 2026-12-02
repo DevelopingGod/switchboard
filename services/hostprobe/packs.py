@@ -41,7 +41,15 @@ SRC_ROOT = Path(__file__).resolve().parents[2] / "packs"  # the repo's packs/ fo
 ID_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 HOST_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 VERSION_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,40}")
-DOWNLOAD_HOSTS = ("registry.npmjs.org", "files.pythonhosted.org")
+# GitHub release assets (binary packs, M4.5a-3) redirect to its asset host. Every download is hash-checked.
+DOWNLOAD_HOSTS = (
+    "registry.npmjs.org",
+    "files.pythonhosted.org",
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+)
+MAX_BINARY_BYTES = 100 * 1024 * 1024
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 DOWNLOAD_TIMEOUT_S = 60
 SETUP_TIMEOUT_S = 180
@@ -93,8 +101,12 @@ def load_lock(pack_id: object) -> dict:
     except ValueError:
         raise PackError(500, f"{pid}'s lock is not valid JSON") from None
     spec = lock.get("spec") or {}
-    if lock.get("lock_version") != 1 or spec.get("id") != pid or lock.get("kind") not in ("npm", "pypi"):
-        raise PackError(500, f"{pid}'s lock is not a version-1 npm or PyPI lock")
+    if (
+        lock.get("lock_version") != 1
+        or spec.get("id") != pid
+        or lock.get("kind") not in ("npm", "pypi", "binary")
+    ):
+        raise PackError(500, f"{pid}'s lock is not a version-1 npm, PyPI or binary lock")
     if spec.get("scope") != ["project"]:
         raise PackError(
             403, f"{pid} only installs globally; Switchboard only installs packs inside a job's worktree"
@@ -185,6 +197,14 @@ def python_facts(python: str) -> tuple[str, str] | None:
     return ver, key or f"{plat}-{mach}"
 
 
+def binary_target() -> str:
+    """This machine's key in a binary pack's lock (linux_x86_64, linux_aarch64, ...)."""
+    import platform  # noqa: PLC0415
+
+    mach = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
+    return f"{platform.system().lower()}_{mach}"
+
+
 def runtime(lock: dict, path: list[str]) -> dict:
     """Find the runtime a pack needs and check its version against `requires`.
 
@@ -217,6 +237,15 @@ def runtime(lock: dict, path: list[str]) -> dict:
             out["ok"] = False
             out["problem"] = f"{lock['spec']['name']} needs {name} {need}; " + (
                 f"this machine has {found}" if found else f"{name} was not found"
+            )
+    if lock["kind"] == "binary":
+        key = binary_target()
+        out["target"] = key
+        if key not in (lock["binary"].get("targets") or {}):
+            out["ok"] = False
+            out["problem"] = (
+                f"{lock['spec']['name']} has no locked build for {key.replace('_', ' ')}. Supported: "
+                f"{', '.join(k.replace('_', ' ') for k in sorted(lock['binary'].get('targets') or {}))}"
             )
     py_check = next((c for c in out["checks"] if c["name"] == "python"), None)
     if out["ok"] and lock["kind"] == "pypi" and py_check is not None:
@@ -655,7 +684,18 @@ def plan(lock: dict, path: list[str]) -> dict:
     spec = lock["spec"]
     rt = runtime(lock, path)
     kind, pkg, ver = lock["kind"], lock["package"], lock["version"]
-    if kind == "npm":
+    if kind == "binary":
+        t = (lock["binary"].get("targets") or {}).get(rt.get("target") or "")
+        files = [t] if t else []
+        top_hash = t["sha256"] if t else None
+        source = f"https://github.com/{pkg}/releases/tag/{ver}"
+        asset = t["url"].rsplit("/", 1)[-1] if t else "the release asset"
+        commands = [
+            f"download {asset} from github.com, checked against the lock's sha256",
+            f"take out {t['member'].rsplit('/', 1)[-1] if t else 'the program'} only, checked against its "
+            "own sha256 (nothing else from the archive is kept, nothing is run to install it)",
+        ]
+    elif kind == "npm":
         files = npm_files(lock)
         top_hash = lock["npm"]["integrity"]
         source = f"https://www.npmjs.com/package/{pkg}/v/{ver}"
@@ -679,11 +719,14 @@ def plan(lock: dict, path: list[str]) -> dict:
             "python -m compileall (before the files are recorded)",
         ]
     vdir = version_dir(spec["id"], ver)
+    if kind != "binary":
+        commands.append(
+            f"write wrappers ({', '.join(spec.get('bins') or {})}) "
+            "that keep the tool's state inside a job's worktree"
+        )
     commands += [
-        f"write wrappers ({', '.join(spec.get('bins') or {})}) "
-        "that keep the tool's state inside a job's worktree",
         "record every file's sha256, then make the folder read-only",
-        " ".join(spec.get("detect") or []),
+        ("(no network) " if netns_prefix() else "") + " ".join(spec.get("detect") or []),
     ]
     looks = [x for x in spec.get("lookalikes") or [] if x != pkg]
     return {
@@ -786,8 +829,11 @@ def install(
     home = staging / "home"
     home.mkdir()
     try:
-        files = npm_files(lock) if kind == "npm" else pypi_files(lock, rt["target"])
-        log(f"Downloading {len(files)} files")
+        files = (
+            [] if kind == "binary" else npm_files(lock) if kind == "npm" else pypi_files(lock, rt["target"])
+        )
+        if files:
+            log(f"Downloading {len(files)} files")
         names: dict[str, str] = {}
         for i, f in enumerate(files, 1):
             data = fetch_fn(f["url"])
@@ -843,6 +889,8 @@ def install(
             if code != 0:
                 raise PackError(500, f"npm ci failed (exit {code})")
             shutil.rmtree(vdir / "node_modules" / ".cache", ignore_errors=True)
+        elif kind == "binary":
+            _install_binary(lock, rt["target"], vdir, log, fetch_fn)
         else:
             pip = lock["pypi"]["pip"]
             data = fetch_fn(pip["url"])
@@ -892,8 +940,9 @@ def install(
             )
             if code not in (0, 1):
                 raise PackError(500, f"compileall failed (exit {code})")
-        clis = write_wrappers(lock, vdir, worktree_root, rt)
-        log(f"Wrappers: {', '.join(clis)}")
+        if kind != "binary":
+            clis = write_wrappers(lock, vdir, worktree_root, rt)
+            log(f"Wrappers: {', '.join(clis)}")
         detect = list(spec.get("detect") or [])
         if detect:
             real = _real_argv(lock, vdir, rt, detect)
@@ -937,11 +986,49 @@ def _point_at(pid: str, ver: str, log: Callable[[str], None]) -> None:
     prune(pid, log)
 
 
+def _install_binary(
+    lock: dict, target: str, vdir: Path, log: Callable[[str], None], fetch_fn: Callable[[str], bytes]
+) -> None:
+    """A binary pack: one release archive, hash-checked; one file taken out of it, hash-checked, into
+    `sbbin/` (the folder a run puts on PATH). Nothing from the archive is run or kept besides that file."""
+    t = lock["binary"]["targets"][target]
+    bins = lock["spec"].get("bins") or {}
+    if len(bins) != 1:
+        raise PackError(500, "a binary pack's lock names exactly one program")
+    cli = next(iter(bins))
+    if not ID_RE.fullmatch(cli):
+        raise PackError(500, f"the lock's bin {cli} is invalid")
+    asset = t["url"].rsplit("/", 1)[-1]
+    log(f"Downloading {asset}")
+    data = fetch_fn(t["url"])
+    check_integrity(data, t["sha256"], asset)
+    log(f"{asset}: sha256 matches the lock")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
+            m = tf.getmember(t["member"])
+            if not m.isfile() or m.size > MAX_BINARY_BYTES:
+                raise PackError(409, f"{asset}: {t['member']} is not a regular file of a sane size")
+            f = tf.extractfile(m)
+            inner = f.read(MAX_BINARY_BYTES + 1) if f else b""
+    except KeyError:
+        raise PackError(409, f"{asset} doesn't contain {t['member']}") from None
+    except (tarfile.TarError, OSError, EOFError):
+        raise PackError(409, f"{asset} is not a readable archive") from None
+    check_integrity(inner, t["member_sha256"], f"{cli} inside {asset}")
+    log(f"{cli}: sha256 matches the lock")
+    sb = vdir / "sbbin"
+    sb.mkdir()
+    (sb / cli).write_bytes(inner)
+    (sb / cli).chmod(0o755)
+
+
 def _real_argv(lock: dict, vdir: Path, rt: dict, argv: list[str]) -> list[str]:
     """A lock argv (`[openspec, --version]`) with its first word as the real binary (install-time checks)."""
     rel = (lock["spec"].get("bins") or {}).get(argv[0])
     if rel is None:
         raise PackError(500, f"{argv[0]} is not one of the pack's programs")
+    if lock["kind"] == "binary":
+        return [str(vdir / "sbbin" / argv[0]), *argv[1:]]
     target = str(vdir / rel)
     return ([rt["node"], target] if lock["kind"] == "npm" else [target]) + argv[1:]
 

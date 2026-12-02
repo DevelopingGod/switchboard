@@ -423,7 +423,95 @@ async def test_a_job_already_waiting_for_you_is_not_listed_again(client, fakes, 
     reg = load_agents()
     project = await session.get(Project, pid)
     clis, bwrap = await jobs.host_facts()
-    why = await jobs.agent_check(
-        session, reg, reg.agents["claude-code"], reg.levels[1], project, clis, bwrap
-    )
+    why = await jobs.agent_check(session, reg, reg.agents["claude-code"], reg.levels[1], project, clis, bwrap)
     assert why == "Private project — choose a local agent"
+
+
+# --- M4.5a-3: the launcher sandbox (ADR 0022) -----------------------------------------------------
+@pytest.fixture
+def kfakes(mock_http, litellm):
+    """Paperclip + hostprobe + LiteLLM's /key routes: a local run mints its own key."""
+    from tests.test_m65 import FakeKeys
+
+    pc, host, keys = FakePaperclip(), FakeHost(), FakeKeys()
+    pc.install(mock_http)
+    host.install(mock_http)
+    keys.install(mock_http)
+    return pc, host
+
+
+async def _local_job(client, session, autonomy: int = 1) -> tuple[int, int]:
+    from app import tool_probe
+
+    await tool_probe.save(session, {"model": "local-agent", "ok": True, "detail": "read_file", "at": "x"})
+    pid = await add_project(client)
+    assert (await set_private(client, pid, confirm=True)).status_code == 200
+    r = await client.post(
+        "/jobs",
+        json={"prompt": "Add multiply", "project_id": pid, "agent": "opencode-local", "autonomy": autonomy},
+        headers=ADMIN,
+    )
+    assert r.status_code == 201, r.text
+    return pid, r.json()["id"]
+
+
+def _argv(pc) -> list[str]:
+    cfg = pc.runs[pc.last_run()]["config"]
+    return [cfg["command"], *cfg["args"]]
+
+
+async def test_a_private_job_on_the_local_agent_runs_inside_the_sandbox(client, kfakes, session):
+    pc, host = kfakes
+    _, jid = await _local_job(client, session)
+    await step(jid)
+    argv = _argv(pc)
+    assert argv[:3] == host.sandbox["launcher"] and argv[3] == "run"
+    pre = argv[: argv.index("--")]
+    assert pre[pre.index("--sandbox") + 1] == "litellm-only"
+    assert pre[pre.index("--tool") + 1] == "ripgrep"
+    assert argv[argv.index("--") + 1] == "opencode"
+    ev = [e for e in await _events(session, jid) if e.kind == "sandbox"]
+    assert ev and ev[0].data["enforced"] is True
+
+
+async def test_where_the_self_test_fails_the_run_says_so_and_is_not_locked_down(client, kfakes, session):
+    """Never assumed: /hw's self-test decides, the job records it, and the preview says it in words."""
+    pc, host = kfakes
+    host.sandbox = {**host.sandbox, "available": False, "reason": "user namespaces are off"}
+    pid, jid = await _local_job(client, session)
+    r = await client.post(
+        "/jobs/preview",
+        json={"prompt": "x", "project_id": pid, "agent": "opencode-local", "autonomy": 1},
+        headers=ADMIN,
+    )
+    steps = " ".join(r.json()["steps"])
+    assert "Not locked down on this machine (user namespaces are off)" in steps
+    await step(jid)
+    pre = _argv(pc)[: _argv(pc).index("--")]
+    assert pre[pre.index("--sandbox") + 1] == "off" and "--tool" in pre and "--lock-dir" in pre
+    ev = [e for e in await _events(session, jid) if e.kind == "sandbox"]
+    assert ev and ev[0].data == {"enforced": False, "reason": "user namespaces are off", "run_index": 0}
+
+
+async def test_the_local_agent_needs_its_ripgrep_tool_pack(client, fakes, session):
+    _, host = fakes
+    host.ripgrep = False
+    reg = load_agents()
+    project = Project(id=1, name="p", path=REPO, slug="p", private=True)
+    clis, bwrap = await jobs.host_facts()
+    from app.packs import service as packs_service
+
+    packs_service.forget_installed()
+    why = await jobs.agent_check(
+        session, reg, reg.agents["opencode-local"], reg.levels[1], project, clis, bwrap
+    )
+    assert why and "needs the ripgrep tool pack" in why and "Connections → Workflow packs" in why
+    packs_service.forget_installed()
+
+
+async def test_the_fleet_shows_the_lock_down_in_words(client, fakes):
+    r = await client.get("/agents", headers=ADMIN)
+    a = next(x for x in r.json()["agents"] if x["id"] == "opencode-local")
+    assert a["sandbox"]["enforced"] is True and a["sandbox"]["text"].startswith("Locked down")
+    assert "still read your files" in a["sandbox"]["text"]  # what isn't enforced, said too
+    assert a["tools_missing"] is None

@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.background import BackgroundTask
 
 from app import db, fleet, hostprobe_client
+from app.agents import AgentsConfigError, load_agents
 from app.db import get_session
 from app.deps import require_admin
 from app.models import PackInstall, Project
@@ -47,6 +48,12 @@ class ProjectPacksIn(BaseModel):
 
 def pack_json(p: registry.Pack, inst: dict[str, Any] | None) -> dict[str, Any]:
     inst = inst or {}
+    used_by: list[str] = []
+    if p.tool:  # M4.5a-3: the agents that list this tool pack under `tools:` in agents.yaml
+        try:
+            used_by = sorted(a.label for a in load_agents().agents.values() if p.id in a.tools)
+        except AgentsConfigError:
+            used_by = []
     return {
         "id": p.id,
         "name": p.name,
@@ -66,6 +73,8 @@ def pack_json(p: registry.Pack, inst: dict[str, Any] | None) -> dict[str, Any]:
         "lock_problem": p.lock_problem,
         "installable": p.installable,
         "auto": p.auto,
+        "tool": p.tool,
+        "used_by": used_by,
         "flows": [
             {
                 "id": f"{p.id}.{f.id}",
