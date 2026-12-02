@@ -345,6 +345,9 @@ function seed(): JobsStore {
         cli: "opencode",
         local: true,
         weak: "Small local models are weak agents. This one runs entirely on your machine, which is the point, but expect it to need more tries than a cloud agent \u2014 and read the diff before you approve it.",
+        // M4.5a-3 (ADR 0022): its jobs are locked down here (the launcher's self-test passed).
+        sandbox: LOCAL_SANDBOX,
+        tools_missing: null,
         cost: "none",
         models: ["local-agent"],
         model: "local-agent",
@@ -364,6 +367,12 @@ export const resetJobsStore = () => {
   g.__sbJobs = seed();
 };
 
+export const LOCAL_SANDBOX = {
+  mode: "litellm-only",
+  enforced: true,
+  text: "Locked down: its jobs can reach LiteLLM for model calls and nothing else (no other address, no DNS, no sockets or Windows programs), and only the job's worktree is writable. It can still read your files; they stay on this machine.",
+};
+
 const TEMPLATES = (): AgentTemplate[] => {
   const s = jobsStore();
   const by = (id: string) => s.agents.find((a) => a.id === id)!;
@@ -371,7 +380,7 @@ const TEMPLATES = (): AgentTemplate[] => {
     { id: "claude-code", label: "Claude Code", cli: "claude", runnable: true, note: null, installed: true, models: by("claude-code").models, model: "claude-sonnet-5-5", levels: { "0": null, "1": null, "2": null, "3": CLAUDE_L3 } },
     { id: "codex", label: "Codex", cli: "codex", runnable: true, note: null, installed: true, models: [], model: null, levels: { "0": null, "1": null, "2": null, "3": OTHER_L3 } },
     { id: "opencode", label: "OpenCode", runnable: true, note: null, installed: true, models: ["opencode/big-pickle"], model: "opencode/big-pickle", levels: { "0": null, "1": null, "2": null, "3": OTHER_L3 } },
-    { id: "opencode-local", label: "OpenCode (local model)", cli: "opencode", runnable: true, note: null, installed: true, models: ["local-agent"], model: "local-agent", local: true, weak: "Small local models are weak agents. This one runs entirely on your machine, which is the point, but expect it to need more tries than a cloud agent \u2014 and read the diff before you approve it.", levels: { "0": null, "1": null, "2": "OpenCode (local model) is capped at autonomy 1 on your local-model profile: a model this size drove the tools but edited the wrong file and reported success, so you see a plan and a diff before anything is committed (Settings \u2192 Local models).", "3": OTHER_L3 } },
+    { id: "opencode-local", label: "OpenCode (local model)", cli: "opencode", runnable: true, note: null, installed: true, models: ["local-agent"], model: "local-agent", local: true, weak: "Small local models are weak agents. This one runs entirely on your machine, which is the point, but expect it to need more tries than a cloud agent \u2014 and read the diff before you approve it.", sandbox: LOCAL_SANDBOX, levels: { "0": null, "1": null, "2": "OpenCode (local model) is capped at autonomy 1 on your local-model profile: a model this size drove the tools but edited the wrong file and reported success, so you see a plan and a diff before anything is committed (Settings \u2192 Local models).", "3": OTHER_L3 } },
     { id: "gemini-cli", label: "Gemini CLI", runnable: false, note: "Not verified for jobs yet (only a Windows install was found).", installed: false, models: [], model: null, levels: NOT_VERIFIED("Gemini CLI") },
     { id: "grok-build", label: "Grok Build", runnable: false, note: "Not verified for jobs yet.", installed: false, models: [], model: null, levels: NOT_VERIFIED("Grok Build") },
   ];
@@ -434,6 +443,8 @@ function previewOf(b: Record<string, unknown>): JobPreview | string {
     agent: chosen?.id ?? null,
     budget_list_usd: budget,
     cost_reported: chosen ? chosen.cost === "reported" : null,
+    weak: chosen?.weak ?? null,
+    sandbox: chosen?.sandbox?.text ?? null,
     caps: { max_turns: 40, run_timeout_s: 1800, job_timeout_s: 7200 },
     branch: "switchboard/job-<number>",
     steps,

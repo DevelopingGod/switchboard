@@ -672,9 +672,6 @@ async def preview(
                 f"{who} edits files in the copy and may only run test commands (such as {cmds}). "
                 "No internet, no installs, no push."
             )
-        line = sandbox_line(chosen, await sandbox_facts()) if chosen.sandbox else None
-        if line:
-            steps.append(line)
         if level.review == "diff":
             steps.append(
                 "You review the changes file by file. Approving commits them on the job's branch; "
@@ -742,6 +739,8 @@ async def preview(
         # M4.5a-2 (ADR 0021): if a local agent would take this job, say plainly what that means before
         # it runs — the same sentence the hire card carries.
         "weak": chosen.weak if chosen else None,
+        # M4.5a-3 (ADR 0022): whether that agent's jobs are locked down on this machine, in words.
+        "sandbox": sandbox_line(chosen, await sandbox_facts()) if chosen and chosen.sandbox else None,
         "overflow": {"ready": ov["ready"], "left_usd": ov["left_usd"], "model": ov["model"]},
         "flow": flow or None,
     }

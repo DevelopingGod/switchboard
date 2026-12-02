@@ -243,6 +243,8 @@ function components(s: Store): ComponentsResponse {
     { id: "hostprobe", status: "ok", fix: "recheck_cli", detail: null },
     // M3a
     { id: "local_profile", status: "ok", fix: null, detail: null, profile: "small", label: "4–6 GB GPU", vram_gb: 4, missing: [], overridden: false },
+    // M4.5a-3 (ADR 0022): the local agent's jobs can be locked down here
+    { id: "agent_sandbox", status: "ok", fix: null, detail: null, reason: null },
     { id: "classifier", status: "ok", fix: null, detail: null, code: null },
     // M6.5: the Metrics rollup worker and one subscription account near its window
     { id: "rollups", status: "ok", fix: null, detail: null, state: "ok", pending_buckets: 0, last_run_at: "2026-11-18T12:00:00Z" },
@@ -464,7 +466,7 @@ export function handle<T>(method: string, path: string, body: unknown): Result<T
         providers: [{ provider: "groq", name: "Groq", model: "openai/gpt-oss-120b", fraction: 0.31, window: "day", kind: "requests", used: 310, limit: 1000, resets_at: null, source: "counter", estimate: false }],
         top: null,
       },
-      version: "0.11.0", // PROJECT_VERSION: scripts/check-docs.mjs keeps this equal to the root VERSION file
+      version: "0.12.0", // PROJECT_VERSION: scripts/check-docs.mjs keeps this equal to the root VERSION file
     });
   m = p.match(/^\/connections\/([\w-]+)\/credits$/);
   if (m && method === "PUT") {

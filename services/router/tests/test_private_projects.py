@@ -484,8 +484,7 @@ async def test_where_the_self_test_fails_the_run_says_so_and_is_not_locked_down(
         json={"prompt": "x", "project_id": pid, "agent": "opencode-local", "autonomy": 1},
         headers=ADMIN,
     )
-    steps = " ".join(r.json()["steps"])
-    assert "Not locked down on this machine (user namespaces are off)" in steps
+    assert r.json()["sandbox"].startswith("Not locked down on this machine (user namespaces are off)")
     await step(jid)
     pre = _argv(pc)[: _argv(pc).index("--")]
     assert pre[pre.index("--sandbox") + 1] == "off" and "--tool" in pre and "--lock-dir" in pre

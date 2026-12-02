@@ -248,6 +248,8 @@ export default function NewJobDialog({
                   {preview.weak}
                 </p>
               )}
+              {/* M4.5a-3 (ADR 0022): whether that agent's jobs are locked down on this machine. */}
+              {preview.sandbox && <p className="text-sm text-ink-muted">{preview.sandbox}</p>}
               {preview.waits_until && !preview.paid && (
                 <p className="rounded-control border border-warn/40 p-3 text-sm" suppressHydrationWarning>
                   {tSubs("job.previewWaits", { at: resetTime(preview.waits_until) })}

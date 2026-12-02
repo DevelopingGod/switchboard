@@ -77,6 +77,16 @@ function AgentCard({ a, onEdit, projects, pro }: { a: AgentRow; onEdit: () => vo
         {a.paid && <p className="text-sm text-ink-muted">{tSubs("job.paidAgentNote")}</p>}
         {/* M4.5a-2 (ADR 0021): a small local model is a weak agent, and the card says so. */}
         {a.weak && <p className="text-sm text-warn">{a.weak}</p>}
+        {/* M4.5a-3 (ADR 0022): whether its jobs are locked down here, and a tool pack it still needs. */}
+        {a.sandbox?.text && <p className={a.sandbox.enforced ? "text-sm text-ink-muted" : "text-sm text-warn"}>{a.sandbox.text}</p>}
+        {a.tools_missing && (
+          <p className="text-sm text-warn">
+            {a.tools_missing}{" "}
+            <Link href="/connections#packs" className="font-semibold text-accent-strong underline underline-offset-4">
+              {tJobs("fleet.installTool")}
+            </Link>
+          </p>
+        )}
         {a.note && !a.runnable && <p className="text-sm text-ink-muted">{a.note}</p>}
 
         {a.runnable && (

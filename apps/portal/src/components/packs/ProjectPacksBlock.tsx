@@ -19,7 +19,7 @@ export function ProjectPacksBlock({ projectId, library, initial }: { projectId: 
   const [st, setSt] = React.useState(initial ?? {});
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const usable = library.filter((p) => p.installable);
+  const usable = library.filter((p) => p.installable && !p.tool); // tool packs have no per-project settings
   const installed = usable.filter((p) => p.installed);
 
   const save = async (id: string, change: Change) => {

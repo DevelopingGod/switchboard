@@ -32,6 +32,8 @@ export const packsStrings = {
     refused: "Can't be installed",
     lockProblem: "Not ready",
     hosts: "Works with",
+    usedBy: "Used by",
+    toolHelp: "A tool, not a workflow: re-checked before every run of the agents that use it.",
     auto: "Automatic",
     autoHelp: "Used automatically for agent jobs on large projects (Settings → Projects).",
     flows: "Workflow",
