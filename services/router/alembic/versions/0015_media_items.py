@@ -5,8 +5,9 @@ Revises: 0014
 Create Date: 2026-12-04
 
 - `media_items`: one row per generated image. The bytes live in the data folder
-  (`<data>/media/<yyyy-mm>/<sha256>.<ext>` plus a WebP thumbnail), never in the DB. `batch` groups the images of
-  one Generate; `request_id` links the routed request (Activity, "Why this?"); `cost_usd` is this image's share.
+  (`<data>/media/items/<sha256>.<ext>` plus a WebP thumbnail), never in the DB. `batch` groups the images
+  of one Generate; `request_id` links the routed request (Activity, "Why this?"); `cost_usd` is this
+  image's share.
   Listed newest first with keyset paging on (created_at, id).
 """
 
@@ -23,7 +24,9 @@ def upgrade() -> None:
     op.create_table(
         "media_items",
         sa.Column("id", sa.BigInteger, primary_key=True),
-        sa.Column("request_id", sa.BigInteger, sa.ForeignKey("requests.id", ondelete="SET NULL"), nullable=True),
+        sa.Column(
+            "request_id", sa.BigInteger, sa.ForeignKey("requests.id", ondelete="SET NULL"), nullable=True
+        ),
         sa.Column("batch", sa.String(32), nullable=False),
         sa.Column("kind", sa.String(16), nullable=False, server_default="image"),
         sa.Column("prompt", sa.Text, nullable=False),
