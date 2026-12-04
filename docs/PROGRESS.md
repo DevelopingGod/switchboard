@@ -791,6 +791,19 @@ Ideas that arrive after this roadmap was set. Additions only; nothing here is sc
 - **Autonomy level 3 and the per-job Docker sandbox** (ADR 0010), moved from M7. Level 3 stays off, with its
   reason, until then.
 - **Mac support**: M7a covers Windows/WSL and Linux only.
+- **Rootless Podman as the recommended runtime** (no Docker Desktop VM), Docker still supported.
+
+## Idle footprint
+
+A product requirement (CLAUDE.md "Resource rules"). Measured with nothing running: no chat, job or model. RAM is
+resident memory. CPU is `docker stats` for the containers and `top` (3 × 10 s) for the host processes.
+
+| Measured | Router | LiteLLM | Postgres | hostprobe | Paperclip (node) | Paperclip's Postgres (11 processes) | CPU, all |
+|---|---|---|---|---|---|---|---|
+| 2026-12-04, before M5a | 127 MB | 663–681 MB | 75 MB | 29 MB | 740–767 MB | ≈ 440 MB (shared pages counted more than once) | ≤ 5% brief spikes; Paperclip ≈ 1.3%, the rest ≈ 0% |
+
+Disk before M5a: `/` 31 GB used, `C:` 283 GB used. LiteLLM and Paperclip use the most memory: about 1.4 GB of
+the roughly 2.1 GB total.
 
 ## M2.5 outcome
 
