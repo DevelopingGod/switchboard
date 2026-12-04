@@ -52,6 +52,9 @@ const targets = [
   // M2.5
   "/metrics/activity",
   "/metrics/activity?theme=dark",
+  // M5a
+  "/studio",
+  "/studio?theme=dark",
 ];
 // M2.5 efficiency rules: `npm run lighthouse -- /chat /metrics/activity` runs only the targets that start with one
 // of those paths; LH_RUNS=3 repeats each (3 runs per changed route; 10+ only for performance work).

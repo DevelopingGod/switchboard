@@ -164,7 +164,19 @@ fi
 # --- 5. hostprobe (native systemd user service; CLI detection for the router) --
 UNIT_DIR="$HOME/.config/systemd/user"
 mkdir -p "$UNIT_DIR"
-sed "s|@REPO@|$ROOT|g" "$ROOT/services/hostprobe/switchboard-hostprobe.service" >"$UNIT_DIR/switchboard-hostprobe.service"
+# M5a: local images are installed under %LOCALAPPDATA%\Switchboard on Windows (the only Windows folder hostprobe
+# may write). Found through interop; nothing on native Linux.
+WINDATA_RW=""
+if [[ -x /mnt/c/Windows/System32/cmd.exe ]]; then
+  LAD=$(cd /mnt/c && /mnt/c/Windows/System32/cmd.exe /d /c "echo %LOCALAPPDATA%" 2>/dev/null | tr -d '\r')
+  if [[ "$LAD" =~ ^[A-Za-z]:\\ ]]; then
+    WINDATA="$(wslpath -u "$LAD")/Switchboard"
+    mkdir -p "$WINDATA"
+    WINDATA_RW="ReadWritePaths=\"-$WINDATA\""
+  fi
+fi
+sed -e "s|@REPO@|$ROOT|g" -e "s|@WINDATA_RW@|$WINDATA_RW|" "$ROOT/services/hostprobe/switchboard-hostprobe.service" \
+  >"$UNIT_DIR/switchboard-hostprobe.service"
 systemctl --user daemon-reload
 systemctl --user enable --now switchboard-hostprobe.service
 systemctl --user restart switchboard-hostprobe.service

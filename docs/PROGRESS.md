@@ -27,7 +27,9 @@
 | M4.5a-2 Private projects + local agent | ✅ Done (PR in review) | m45a2 | Opus 5, high | Private project switch enforced in the router before every run, `opencode-local` (probed, capped, state in the worktree), a context window for every local alias, three carry-overs fixed at the cause; ADRs 0020/0021; see M4.5a-2 outcome |
 | M4.5a-3 Enforced sandbox for `opencode-local` | ✅ Done (PR in review) | m45a3 | Opus 5.5 | Spike gate passed (the stall was ripgrep; OpenCode does fetch from npm). Kernel-enforced sandbox: namespaces, a read-only filesystem with host sockets and Windows drives hidden, a relay that passes only model calls signed with the run's key; ripgrep as a hash-locked tool pack; self-test, Status row, doctor lines; live proof 6 of 6 escapes blocked; ADR 0022, ADR 0021 corrected; see M4.5a-3 outcome |
 | M4.5b Workflow routing and honest results | ✅ Done (PR in review) | m45b | Opus 5.5 | Each OpenSpec step on its own agent from ordered role lists (pin per project), "Why this?" names the list; Switchboard runs the tests itself in a sandboxed throwaway copy and shows the result next to the agent's claim (never gates); proposal cards; "Propose a change" chat chip; ADRs 0023/0024; project presets → v1.1; see M4.5b outcome |
-| M5 Studio | ⏳ | — | — | Images local and cloud, video through a paid opt-in, honest labels |
+| M5 Studio | Split into M5a + M5b | — | Opus 5.5 | Images first, then video |
+| M5a Studio images | ✅ Done (PR in review) | m5a | Opus 5.5 | Cloudflare free, local FLUX.2 klein via sd.cpp's official Windows build (one-shot, hash-locked, models on the Windows side), xAI paid (fixtures only, off by default), free → local → paid with "Why this?", private/secret → local only, prompt policy, gallery, Settings → Studio and Local images; ADRs 0025/0026; see M5a outcome |
+| M5b Studio video | ⏳ | — | — | Video through a paid opt-in with a cost confirm, honest labels |
 | M5.5 Content Studio | ⏳ | — | — | Drafts, voice profiles, media pairing, export; no auto-posting |
 | M6 Metrics | ✅ Merged | m6 / #14 | Opus 5.5 | One costs table deduped by LiteLLM call id, 15-minute rollups via triggers, `/metrics` Simple + Pro, honest net savings with Subscriptions, SVG charts (ADR 0011), CSV export, Agents No cap; see M6 outcome |
 | M6.5 Subscription windows | ✅ Merged | m65 / #15 | Opus 5.5 | Usage windows per subscription CLI (reported or labelled estimate), jobs that wait for resets and resume, named accounts (never rotated; ADR 0013), opt-in paid overflow through per-run LiteLLM keys (ADR 0015), custom Metrics range, rollup health; see M6.5 outcome |
@@ -791,6 +793,22 @@ Ideas that arrive after this roadmap was set. Additions only; nothing here is sc
 - **Autonomy level 3 and the per-job Docker sandbox** (ADR 0010), moved from M7. Level 3 stays off, with its
   reason, until then.
 - **Mac support**: M7a covers Windows/WSL and Linux only.
+- **Rootless Podman as the recommended runtime** (no Docker Desktop VM), Docker still supported.
+
+## Idle footprint
+
+A product requirement (CLAUDE.md "Resource rules"). Measured with nothing running: no chat, job or model. RAM is
+resident memory. CPU is `docker stats` for the containers and `top` (3 × 10 s) for the host processes.
+
+| Measured | Router | LiteLLM | Postgres | hostprobe | Paperclip (node) | Paperclip's Postgres (11 processes) | CPU, all |
+|---|---|---|---|---|---|---|---|
+| 2026-12-04, before M5a | 127 MB | 663–681 MB | 75 MB | 29 MB | 740–767 MB | ≈ 440 MB (shared pages counted more than once) | ≤ 5% brief spikes; Paperclip ≈ 1.3%, the rest ≈ 0% |
+| 2026-12-04, after M5a (right after the full test run) | 144 MB | 661 MB | 134 MB | 30 MB | 748 MB | ≈ 440–510 MB | ≤ 10% for the first 10 s, then 3–4%; nothing image-related resident (no `sd-cli.exe`) |
+
+Disk before M5a: `/` 31 GB used, `C:` 283 GB used. After M5a: `/` 31 GB, `C:` 290 GB (the local image model is
+about 6.35 GB of that; spike files, downloads and build logs were removed). The router grew by about 17 MB (the
+media modules). Postgres was measured just after the full test run and is likely still warm. LiteLLM and Paperclip use the most memory: about 1.4 GB of
+the roughly 2.1 GB total.
 
 ## M2.5 outcome
 
@@ -1244,3 +1262,100 @@ presets moved to the v1.1 list.
 - **`~/switchboard-playground`**: test command `python3 -m unittest` saved (network off). Job 27 was committed on
   `switchboard/job-27` (`30ceb2e`), its worktree kept per the retention setting. Jobs 29–32 were rejected and job 28
   failed at start. The project is on `main` and not private. No `sb-` key is left in LiteLLM.
+
+## M5a outcome
+
+Branch `m5a`, v0.14.0. Guide: [docs/m5a.md](m5a.md). Decisions:
+[ADR 0025](adr/0025-local-images-sdcpp-one-shot.md) (local images through stable-diffusion.cpp's official Windows
+build, run once per generation, model files on the Windows side) and
+[ADR 0026](adr/0026-media-routing-policy-store.md) (routing, prompt policy, media store). SPEC §6.3 gained
+"Implemented in M5a" with three stated deviations. M5 was split: video is M5b.
+
+- **Commit 0:**
+  - CLAUDE.md gained "Resource rules (owner's machine is a 4 GB GPU laptop)".
+  - Rootless Podman is on the v1.1 list.
+  - The idle footprint is measured and kept below (a new section).
+- **Local images** (optional, off by default):
+  - **Pack.** `packs/sdcpp-flux2-klein` holds FLUX.2 klein 4B Q4_0, Qwen3-4B Q4_0 and the FLUX.2 VAE (all
+    Apache-2.0), plus sd.cpp `master-1187-5fdf590` with the CUDA 12 runtime (MIT; NVIDIA redistributable). That's
+    5.59 GiB to download and 5.92 GiB on disk.
+  - **Lock.** `scripts/model-lock.py` writes `model.lock.json` from GitHub release digests and Hugging Face ETags.
+  - **Install.** hostprobe installs it under `%LOCALAPPDATA%\Switchboard\models\<pack>\<version>` and sets the
+    files read-only. It checks free disk first and shows progress.
+  - **Integrity.** The code is re-hashed before every run (a cache on path, size and mtime, for 24 h). The weights
+    are size-checked on every run and fully re-hashed by "Check files".
+  - **Run.** `sd-cli.exe` runs once per generation through interop. There's no port and nothing resident, the
+    prompt is passed in a file, Ollama is unloaded first, and only one generation runs at a time.
+  - **Linux.** The official Linux build needs glibc 2.43 and this machine has 2.39, so Settings says "Local images:
+    Windows only for now".
+- **Spike** (512² and 768², 2 runs each): 7.1–11.8 s per image including the model load, peak VRAM about
+  3.2–3.3 GiB, `sd-cli.exe` about 2.95 GB RAM and 11–14 s of CPU time. The table is in the guide.
+- **Cloud.**
+  - **Cloudflare Workers AI** is a media-only provider in `providers.yaml` (account id + token in Connections; never
+    registered with LiteLLM). It has a neuron guard (the estimate, or real usage when reported) and is marked used up
+    until 00:00 UTC on a quota error. The card states the Workers Paid billing note.
+  - **xAI Grok Imagine** ($0.02, $0.04) is an adapter tested with fixtures only. Paid images are off by default.
+    Per-image and daily caps are enforced in the router, and the cost is shown before Generate.
+- **Routing.** Policy first, then private or a secret → local only, otherwise free → local → paid. "Why this?" lists
+  every skip.
+- **Policy.** `config/media-policy.yaml` is normalised for accents, leetspeak, spelled-out letters and ages under 18,
+  with tests for refusals and allowed look-alikes.
+- **Gallery.**
+  - Migration 0015 adds `media_items`. Files are content-addressed in `<data>/media/items` (0700/0600), with WebP
+    thumbnails and Pillow-checked images.
+  - The keyset-paged API and idempotent delete in `media/service.py` are what M5.5 builds on.
+- **Portal.**
+  - `/studio`: prompt, aspect, 1–4 images, Auto + Free / On this computer / Paid with licence chips, the plan line
+    before Generate, Private, and a gallery with an item dialog (download, reuse prompt, delete).
+  - Settings → Studio and Settings → Local images.
+  - The `/api/media` proxies pass raster images only.
+- **Metrics and Activity.** Each Generate writes a `requests` row (`kind=media`) and a `costs` row (neurons or
+  images). Activity labels them "Image", "Private image" or "Image (refused by the prompt policy)".
+- **Live proof:**
+  - **Local private image: done.** 864×640 in 10.9 s, VRAM peak 3,003 MB, $0. There was no outbound call: only
+    `POST /media/generate` in the router log, only task polls in hostprobe's, and Cloudflare and xAI weren't
+    connected.
+  - **Free Cloudflare image: done.**
+    - "A watercolor lighthouse on a cliff at dusk", 1024² JPEG (685 KB), in 4.1 s, $0. That's request 83 and
+      gallery item 2, and Activity shows it as "Image".
+    - "Why this?" named FLUX.1 schnell and skipped both xAI models (not connected).
+    - **Cloudflare reported its own usage, 172.8 neurons**: three times the published-formula estimate of 57.6. The
+      guard counted the reported figure (10,000 → 9,827.2 left).
+    - Fixed in config, not code. `config/media.yaml` rates are now 14.40 per tile and 28.80 per step, so the plan
+      shown before Generate matches what is charged. The Cloudflare card now says "about 57 images a day" instead
+      of "about 170". There's a new test: reported usage wins over the estimate.
+- **Checks:**
+  - router: full pytest, 670 passed (then `test_media.py` 36 after the live-proof calibration), ruff clean (`test_version` needs the root `VERSION` mounted when the source
+    is bind-mounted over `/srv/router`);
+  - hostprobe: 171 unittest, ruff clean;
+  - portal: tsc, eslint, vitest 119, the full Playwright suite once (542 passed, with 11 new Studio tests), new
+    `studio` baselines and the updated `settings` baselines with repeat-each 3;
+  - JS budget: `/studio` 169.5 KB, `/settings` 170.1 KB, every route ≤ 193.5 KB;
+  - Lighthouse, 3 runs × 2 themes: `/studio` perf 99–100 and `/settings` perf 95–98, a11y 100, best-practices 100,
+    CLS 0;
+  - `docs:check`.
+
+## Carry-over from M5a
+
+- **Cloudflare's neuron rates are calibrated from one image.** The 3× scale matches the one shape Studio sends (1024²,
+  4 steps); how it splits between tiles and steps is unverified. Reported usage always wins, so the free amount left
+  stays correct either way. Only the pre-Generate estimate could drift if Cloudflare changes its rates.
+- **xAI is fixture-tested only.** Aspect ratios other than 1:1 aren't sent yet (the models are listed as 1024²
+  only), so a 4:3 request never routes to xAI. Check the request body and the aspect options with a real key.
+- **Local chat during a local image.** Ollama is unloaded before a run, but a chat sent during the run reloads its
+  model and both compete for the 4 GB GPU. Holding local chat (or queueing it) behind the image lock is the fix.
+- **Local images on native Linux** wait for an official Linux CUDA build, or the Vulkan build once it runs on this
+  glibc. Until then: "Windows only for now".
+- **A local generation pays the model load each time** (part of the 7–12 s; not measured separately). Making 2–4
+  images in one run already shares it. A resident server would be faster but breaks "nothing resident when idle".
+- **Gallery search and filters** (by provider, private, date) aren't built. The keyset index supports them.
+- Still open from earlier: see "Carry-over from M4.5b".
+
+### Changes on your machine (outside the repo), M5a
+
+- **`%LOCALAPPDATA%\Switchboard\models\sdcpp-flux2-klein\5fdf590-6e59bdb1`** (about 6.35 GB on `C:`, files
+  read-only) holds the local image model. Remove it from Settings → Local images.
+- **hostprobe's systemd unit** gained `ReadWritePaths` for `%LOCALAPPDATA%\Switchboard` (through `setup-wsl.sh`),
+  and hostprobe was restarted. The **router image was rebuilt** (migration 0015 applied).
+- **`~/.switchboard/data/media/`** (0700) holds the live proof's image (gallery item 1). `media/incoming/` is empty.
+- Windows Ollama was left as it was (not running).

@@ -13,6 +13,7 @@ from app.api import activity as activity_api
 from app.api import agents, catalog, chat, connections, health, onboarding, projects, rules, settings, system
 from app.api import attachments as attachments_api
 from app.api import jobs as jobs_api
+from app.api import media as media_api
 from app.api import metrics as metrics_api
 from app.api import packs as packs_api
 from app.api import subscriptions as subscriptions_api
@@ -98,3 +99,4 @@ app.include_router(jobs_api.router)
 app.include_router(metrics_api.router)
 app.include_router(subscriptions_api.router)
 app.include_router(packs_api.router)
+app.include_router(media_api.router)

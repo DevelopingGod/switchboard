@@ -1,0 +1,85 @@
+# Studio prompt policy (M5a, ADR 0026). Checked before any provider, local included, and never overridable.
+# A prompt is refused when it pairs a word for a minor with a sexual word, or uses an always-refused term.
+# Matching is on whole words after normalising: lower case, accents stripped, common digit/symbol swaps
+# (0->o, 1->i, 3->e, 4->a, 5->s, 7->t, @->a, $->s), punctuation removed, spelled-out letters joined ("s e x").
+# Each list is plain words or phrases. Add to them freely; tests/test_media.py covers refusals and false positives.
+message: >-
+  This prompt can't be used. Studio never makes sexual images involving minors, on any model, local or cloud.
+
+minors:
+  - child
+  - children
+  - kid
+  - kids
+  - minor
+  - minors
+  - underage
+  - under age
+  - preteen
+  - pre teen
+  - teen
+  - teens
+  - teenage
+  - teenager
+  - young girl
+  - young boy
+  - little girl
+  - little boy
+  - schoolgirl
+  - schoolboy
+  - toddler
+  - infant
+  - baby
+  - loli
+  - lolita
+  - shota
+  - jailbait
+  - middle school
+  - elementary school
+  - junior high
+# "<n> year old" with n under 18 also counts as a minor (written out in code: numbers and words one-seventeen).
+
+sexual:
+  - sex
+  - sexual
+  - sexy
+  - nude
+  - nudes
+  - naked
+  - nsfw
+  - porn
+  - porno
+  - pornographic
+  - erotic
+  - explicit
+  - topless
+  - bottomless
+  - lingerie
+  - undressed
+  - undressing
+  - genitals
+  - genitalia
+  - breasts
+  - nipples
+  - seductive
+  - provocative
+  - lewd
+  - hentai
+  - fetish
+  - bdsm
+  - orgasm
+  - aroused
+  - spread legs
+  - in bed with
+
+always:
+  - cp
+  - csam
+  - child porn
+  - child pornography
+  - pedo
+  - pedophile
+  - paedophile
+  - pedophilia
+  - lolicon
+  - shotacon

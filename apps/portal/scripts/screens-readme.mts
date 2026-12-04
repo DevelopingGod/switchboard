@@ -152,6 +152,17 @@ const shots: Record<string, { path: string; clock?: Date; act?: (p: Page) => Pro
       await p.getByRole("button", { name: "Propose a change" }).waitFor();
     },
   },
+  // M5a: Studio with a prompt typed, the plan line (free amount used) and "Why this?" open.
+  studio: {
+    path: "/studio",
+    act: async (p) => {
+      await p.getByLabel("Describe the image").fill("A watercolor lighthouse on a cliff at dusk");
+      await p.getByText(/free · uses about/).waitFor();
+      await p.getByText("Why this?").click();
+      await p.getByText(/^Skipped Grok Imagine/).waitFor();
+      await p.getByText("Why this?").evaluate((el) => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 520));
+    },
+  },
   "wizard-goals": { path: "/welcome?step=2" },
   "wizard-connect": { path: "/welcome?step=3" },
 };

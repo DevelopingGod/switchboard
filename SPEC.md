@@ -116,6 +116,14 @@ Subscription CLIs talk directly to their vendors, so LiteLLM never sees that tra
 
 Implement media through LiteLLM's image and video generation APIs where supported (it supports Sora and Veo with cost tracking). For xAI Imagine, use LiteLLM if supported in the installed version; otherwise a thin adapter in the Router API calling xAI's OpenAI-style `/v1/images/generations` and `/v1/videos/generations`, with cost logged to the Router DB.
 
+**Implemented in M5a (images; ADRs 0025, 0026; docs/m5a.md).** Three deviations from the table above, all stated:
+LiteLLM 1.108.8 supports neither Cloudflare nor xAI images, so both are thin router adapters
+(`services/router/app/media/providers.py`); the free default is **Cloudflare Workers AI** (FLUX.1 schnell, 10,000
+neurons a day), not Gemini; the local model is **stable-diffusion.cpp's official Windows CUDA build** running
+FLUX.2 klein 4B (Apache-2.0) one-shot, not ComfyUI (no Python ML stack to install, nothing resident). Order: free →
+local → paid (paid only when turned on, within per-image and daily caps). Private, or a secret in the prompt →
+local only. A prompt policy (`config/media-policy.yaml`) runs before every provider. Video stays in M5b.
+
 ### 6.4 Model catalog and in-provider recommendation
 
 Routing chooses the **provider and the model**, not just the provider.

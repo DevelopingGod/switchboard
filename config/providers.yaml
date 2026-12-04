@@ -158,6 +158,19 @@ providers:
     free_limits: "Paid, pay per token / image / second. No free tier."
     notes: Optional. Text, plus Imagine image and video generation (M5).
 
+  cloudflare:
+    # M5a (ADR 0026): images only, called directly by the router (LiteLLM 1.108.8 has no Cloudflare images),
+    # so it has no litellm_prefix and never becomes a LiteLLM deployment. The token needs "Workers AI: Read".
+    kind: api_key
+    name: Cloudflare Workers AI
+    base_url: https://api.cloudflare.com/client/v4/accounts/{account_id}/ai
+    catalog: cloudflare      # GET {base_url}/models/search?task=Text-to-Image (validates the token)
+    params: [account_id]
+    free_tier: true
+    privacy: no-training
+    free_limits: "10,000 neurons a day (about 57 FLUX.1 schnell images: each 1024² image used 172.8 in our test), resets 00:00 UTC. On Workers Paid, usage past the free amount is billed."
+    notes: Studio images (FLUX.1 schnell). Cloudflare doesn't train on your prompts or images.
+
   ollama:
     kind: local
     name: Ollama (local)
@@ -216,7 +229,7 @@ goals:
   writing: [gemini, openrouter]
   code: [claude-code, codex, grok-build, opencode, opencode-zen]
   research: [gemini]
-  images: [gemini, xai]
+  images: [cloudflare, xai]   # M5a: Gemini has no free image access (SPEC §6)
   video: [xai]
   private: [ollama]
 

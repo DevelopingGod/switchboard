@@ -12,6 +12,9 @@ RestartSec=5
 NoNewPrivileges=yes
 ProtectSystem=strict
 PrivateTmp=yes
+# M5a (ADR 0025): local images live on the Windows side, %LOCALAPPDATA%\Switchboard, the one Windows folder
+# hostprobe may write (setup-wsl.sh fills it in; empty on native Linux, where local images aren't offered).
+@WINDATA_RW@
 
 [Install]
 WantedBy=default.target

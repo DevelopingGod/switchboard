@@ -11,6 +11,7 @@ rules.yaml is mounted read-only and stays the source of the defaults; these over
 - `approval_expiry_h` (M4b, 24): a job waiting longer for your approval is stopped (0 = never).
 - `keep_worktrees_per_project` (M4b): finished jobs' worktrees kept per project (default from agents.yaml).
 - `overflow_enabled`, `overflow_monthly_usd`, `overflow_model` (M6.5): paid overflow, off by default.
+- `media_*` (M5a): Studio's paid toggle (off), per-image maximum, daily cap, local size (config/media.yaml).
 """
 
 import json
@@ -36,6 +37,12 @@ FIELDS = (
     "overflow_enabled",
     "overflow_monthly_usd",
     "overflow_model",
+    # M5a Studio (Settings -> Studio): paid images off by default; a per-image maximum and a daily cap (UTC)
+    # in USD; the local size class (config/media.yaml `size_classes`). Defaults come from config/media.yaml.
+    "media_paid_enabled",
+    "media_max_image_usd",
+    "media_daily_cap_usd",
+    "media_local_size",
 )
 
 

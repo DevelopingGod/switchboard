@@ -1,0 +1,40 @@
+# Local images (M5a, ADR 0025): an image-model pack, not a workflow pack (hence model.yaml, which the workflow
+# pack library never lists). Everything is an official prebuilt file, hash-locked: stable-diffusion.cpp's
+# Windows CUDA build (sd-cli.exe runs once per generation through WSL interop and exits; no server, no port)
+# and the FLUX.2-klein-4B weights. Installed on the Windows side, under
+# %LOCALAPPDATA%\Switchboard\models\<id>\<version>\, files read-only. Regenerate the lock after any change:
+#   python3 scripts/model-lock.py sdcpp-flux2-klein [--from DIR-with-the-two-zips]
+id: sdcpp-flux2-klein
+name: FLUX.2 klein 4B (stable-diffusion.cpp)
+summary: Images made on this computer's GPU. Private prompts never leave it.
+platform: windows_x86_64      # needs WSL interop and an NVIDIA GPU (CUDA 12); the Linux builds need glibc 2.43
+min_vram_mb: 4096
+runtime:
+  - release: github:leejet/stable-diffusion.cpp@master-1187-5fdf590
+    asset: sd-master-5fdf590-bin-win-cuda12-x64.zip
+    licence: MIT
+    members: ["sd-cli.exe", "*.dll"]       # never sd-server.exe: nothing listens
+  - release: github:leejet/stable-diffusion.cpp@master-1187-5fdf590
+    asset: cudart-sd-bin-win-cu12-x64.zip
+    licence: NVIDIA CUDA runtime (redistributable under the CUDA EULA)
+    members: ["*.dll"]
+files:
+  - role: diffusion
+    flag: --diffusion-model
+    source: hf:leejet/FLUX.2-klein-4B-GGUF@3b1f5a9dc3abb32238b053aeb3d823c30afdacbd/flux-2-klein-4b-Q4_0.gguf
+    licence: Apache-2.0
+  - role: text encoder (Qwen3-4B)
+    flag: --llm
+    source: hf:unsloth/Qwen3-4B-GGUF@22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_0.gguf
+    licence: Apache-2.0
+  - role: VAE
+    flag: --vae
+    source: hf:black-forest-labs/FLUX.2-klein-4B@e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/diffusion_pytorch_model.safetensors
+    name: flux2-vae.safetensors
+    licence: Apache-2.0
+# How a generation runs. Steps 4 and CFG 1.0 are the distilled klein defaults. --offload-to-cpu keeps a 4 GB GPU
+# from running out of memory; image metadata is off so a prompt is never written into the PNG.
+run:
+  args: ["--cfg-scale", "1.0", "--offload-to-cpu", "--diffusion-fa", "--disable-image-metadata"]
+  steps: 4
+  timeout_s: 600

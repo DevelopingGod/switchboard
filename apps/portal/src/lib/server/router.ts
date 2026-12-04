@@ -5,6 +5,7 @@ import * as rulesFixtures from "./rules-fixtures";
 import * as jobsFixtures from "./jobs-fixtures";
 import * as metricsFixtures from "./metrics-fixtures";
 import * as packsFixtures from "./packs-fixtures";
+import * as mediaFixtures from "./media-fixtures";
 
 /**
  * The only module that knows the Router URL and ROUTER_ADMIN_TOKEN. Server components read with
@@ -39,6 +40,7 @@ function failureOf(body: unknown, fallback: string): { error: string; code?: str
 
 async function call<T>(method: string, path: string, body: unknown, admin: boolean, timeoutMs: number): Promise<Result<T>> {
   if (fixtureMode()) {
+    if (/^\/media(\/|\?|$)/.test(path)) return mediaFixtures.handle<T>(method, path, body);
     if (path.startsWith("/rules") || path === "/route/dry-run") return rulesFixtures.handle<T>(method, path, body);
     if (/^\/packs(\/|\?|$)/.test(path) || /^\/projects\/\d+\/packs$/.test(path) || path.startsWith("/metrics/packs")) return packsFixtures.handle<T>(method, path, body);
     if (/^\/(jobs|agents|projects|accounts|subscriptions)(\/|\?|$)/.test(path) || path === "/settings/overflow") return jobsFixtures.handleJobs<T>(method, path, body);
@@ -72,7 +74,7 @@ async function call<T>(method: string, path: string, body: unknown, admin: boole
   }
 }
 
-export const routerGet = <T>(path: string) => call<T>("GET", path, undefined, false, 15_000);
+export const routerGet = <T>(path: string, timeoutMs = 15_000) => call<T>("GET", path, undefined, false, timeoutMs);
 
 /** Admin GET returning the raw body (exports: JSON or Markdown text), or null on any failure. */
 export async function routerGetRaw(path: string): Promise<{ body: string; type: string } | null> {

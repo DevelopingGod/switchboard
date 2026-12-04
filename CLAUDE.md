@@ -16,6 +16,17 @@ At the end of every milestone, update docs/PROGRESS.md (status table, outcomes, 
 8. No shortcuts that create debt: no "temporary" hacks without a TODO linked to a PROGRESS carry-over item; no
    skipped or weakened tests to make a check pass; no silent scope cuts.
 
+## Resource rules (owner's machine is a 4 GB GPU laptop)
+- Never build heavy toolchains from source (CUDA, C++ ML runtimes): use official prebuilt binaries, hash-locked.
+- No new Docker images for ML runtimes.
+- One heavy task at a time: no tests while a model runs.
+- Downloads over 3 GB in total need the owner's OK first, with the size stated.
+- Spikes test ONE candidate first.
+- Nothing resident when idle: start on demand, exit after.
+- At the end of a milestone, report the disk used and freed, and remove every temporary file, image and cache you
+  created.
+- Switchboard's idle footprint is a product requirement: measure it (RAM, CPU) and keep it in docs/PROGRESS.md.
+
 ## Decision protocol
 - For any non-trivial choice (architecture, data model, dependency, security, UX pattern): list 2–3 options with
   trade-offs, recommend one, and ask before building if it is hard to reverse.
