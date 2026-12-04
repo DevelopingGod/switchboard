@@ -414,7 +414,7 @@ Everything below ships today. Screenshots use fixture data (no real keys, chats 
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/media/shot-studio-dusk.webp">
-        <img src="docs/media/shot-studio-day.webp" alt="Studio: models grouped as Free, On this computer and Paid, each with a licence chip; unconnected paid models say why; above Generate, the plan says FLUX.1 schnell is free and uses about 58 of today's 9,885 free neurons, with Why this? open listing the skipped models.">
+        <img src="docs/media/shot-studio-day.webp" alt="Studio: models grouped as Free, On this computer and Paid, each with a licence chip; unconnected paid models say why; above Generate, the plan says FLUX.1 schnell is free and uses about 173 of today's 9,654 free neurons, with Why this? open listing the skipped models.">
       </picture>
       <br><sub><b>Studio images.</b> See who will make it and what it costs, or how much of today's free amount it uses, before you press Generate. Free first, then your GPU, then paid only if you turn it on.</sub>
     </td>

@@ -61,7 +61,7 @@ function seed(): MediaStore {
   return {
     items: Array.from({ length: 30 }, (_, i) => item(i + 1)),
     settings: { paid_enabled: false, max_image_usd: 0.05, daily_cap_usd: 1, spent_today_usd: 0, local_size: "local-768", local_sizes: ["local-512", "local-768"] },
-    neuronsUsed: 115.2,
+    neuronsUsed: 345.6,
     nextId: 31,
     local: {
       id: "sdcpp-flux2-klein",
@@ -131,7 +131,7 @@ function plan(b: Record<string, unknown>): MediaPlan {
   const local = s.local.installed ? SIZES[s.settings.local_size][aspect] : null;
   const wantFree = !priv && (choice === "auto" || choice === "cloudflare/flux-1-schnell");
   if (wantFree && aspect === "1:1") {
-    pick = { model: "cloudflare/flux-1-schnell", label: "FLUX.1 schnell", group: "free", width: 1024, height: 1024, cost_usd: 0, neurons: Math.round(57.6 * count * 100) / 100 };
+    pick = { model: "cloudflare/flux-1-schnell", label: "FLUX.1 schnell", group: "free", width: 1024, height: 1024, cost_usd: 0, neurons: Math.round(172.8 * count * 100) / 100 };
   } else if (wantFree) {
     skipped.push({ model: "cloudflare/flux-1-schnell", label: "FLUX.1 schnell", code: "aspect", reason: `can't make ${aspect} (it makes square images only)` });
   }

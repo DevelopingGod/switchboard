@@ -102,8 +102,8 @@ def _decide(**kw):
 
 def test_neurons_formula():
     m = mconfig.load().get("cloudflare/flux-1-schnell")
-    assert m.neurons_for(1024, 1024, 1) == pytest.approx(57.6)  # 4 tiles x 4.80 + 4 steps x 9.60
-    assert m.neurons_for(1024, 1024, 3) == pytest.approx(172.8)
+    assert m.neurons_for(1024, 1024, 1) == pytest.approx(172.8)  # 4 tiles x 14.40 + 4 steps x 28.80
+    assert m.neurons_for(1024, 1024, 3) == pytest.approx(518.4)
 
 
 def test_auto_prefers_free_then_local_then_paid():
@@ -261,13 +261,13 @@ async def test_cloudflare_end_to_end(client, litellm, mock_http, session, local_
     free = next(m for g in opts["groups"] for m in g["models"] if m["id"] == "cloudflare/flux-1-schnell")
     assert free["available"] and free["free_left"] == 10000 and free["licence"] == "Apache-2.0"
     plan = (await client.post("/media/plan", json={"prompt": "a fox", "count": 2})).json()
-    assert plan["model"] == "cloudflare/flux-1-schnell" and plan["neurons"] == pytest.approx(115.2)
+    assert plan["model"] == "cloudflare/flux-1-schnell" and plan["neurons"] == pytest.approx(345.6)
     assert plan["cost_usd"] == 0
 
     r = await client.post("/media/generate", json={"prompt": "a fox", "count": 2, "seed": 5}, headers=ADMIN)
     assert r.status_code == 200, r.text
     out = r.json()
-    assert len(out["items"]) == 2 and out["neurons"] == pytest.approx(115.2) and out["cost_usd"] == 0
+    assert len(out["items"]) == 2 and out["neurons"] == pytest.approx(345.6) and out["cost_usd"] == 0
     assert calls[0].headers["authorization"] == f"Bearer {CF_KEY}"
     assert [json.loads(c.content)["seed"] for c in calls] == [5, 6]
     # rows: one request (media), one cost (neurons as units), two items
@@ -284,12 +284,12 @@ async def test_cloudflare_end_to_end(client, litellm, mock_http, session, local_
         "media",
         "router",
         "cloudflare",
-        115.2,
+        345.6,
     )
     # free left went down
     opts = (await client.get("/media/options")).json()
     free = next(m for g in opts["groups"] for m in g["models"] if m["id"] == "cloudflare/flux-1-schnell")
-    assert free["free_left"] == pytest.approx(10000 - 115.2)
+    assert free["free_left"] == pytest.approx(10000 - 345.6)
     # files: 0600 in a 0700 folder, thumbnails served
     item = out["items"][0]
     f = await client.get(f"/media/{item['id']}/file")
@@ -306,6 +306,22 @@ async def test_cloudflare_end_to_end(client, litellm, mock_http, session, local_
     act = (await client.get("/activity?range=today", headers=ADMIN)).json()
     row = next(x for x in act["items"] if x["kind"] == "media")
     assert row["label"] == "Image" and row["provider"] == "cloudflare"
+
+
+async def test_cloudflare_reported_usage_wins_over_the_estimate(
+    client, litellm, mock_http, session, local_missing, data_dir
+):
+    """The live run (2026-12-04) reported its own neuron count; that, not the estimate, is what's counted."""
+    await connect_cloudflare(client, mock_http)
+    body = {"success": True, "result": {"image": b64(png(fmt="JPEG")), "usage": {"neurons": 100.5}}}
+    mock_http.post(CF_RUN).respond(200, json=body)
+    out = (await client.post("/media/generate", json={"prompt": "a fox"}, headers=ADMIN)).json()
+    assert out["neurons"] == pytest.approx(100.5)
+    cost = (await session.execute(select(Cost))).scalar_one()
+    assert float(cost.units) == pytest.approx(100.5)
+    opts = (await client.get("/media/options")).json()
+    free = next(m for g in opts["groups"] for m in g["models"] if m["id"] == "cloudflare/flux-1-schnell")
+    assert free["free_left"] == pytest.approx(10000 - 100.5)
 
 
 async def test_cloudflare_quota_falls_back_to_local(client, mock_http, session, data_dir, ollama_fake):

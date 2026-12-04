@@ -29,7 +29,7 @@ class MediaProviderError(RuntimeError):
 @dataclass
 class Generated:
     images: list[bytes]
-    usage: dict[str, Any] = field(default_factory=dict)  # e.g. {"neurons": 57.6} when the provider says
+    usage: dict[str, Any] = field(default_factory=dict)  # e.g. {"neurons": 172.8} when the provider says
 
 
 def _b64(data: Any, label: str) -> bytes:

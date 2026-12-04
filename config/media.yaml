@@ -30,7 +30,11 @@ models:
     terms: "Cloudflare doesn't train on your prompts or images."
     fixed: [1024, 1024]   # the API takes a prompt and steps; the image is square
     steps: 4              # 1-8
-    neurons: { per_tile: 4.80, tile: 512, per_step: 9.60 }   # tiles = ceil(w/512) * ceil(h/512)
+    # tiles = ceil(w/512) * ceil(h/512). Cloudflare's published 4.80 per tile + 9.60 per step gives 57.6 for 1024² at
+    # 4 steps, but the first live image (2026-12-04) reported 172.8 neurons, exactly 3x. Both rates are scaled to
+    # match what is charged; the tile/step split is unverified (only 1024² at 4 steps is ever sent). Real usage
+    # from the response always wins over this estimate.
+    neurons: { per_tile: 14.40, tile: 512, per_step: 28.80 }
     free_daily_neurons: 10000   # resets 00:00 UTC; on Workers Paid, usage past this is billed
 
   - id: local/flux2-klein-4b

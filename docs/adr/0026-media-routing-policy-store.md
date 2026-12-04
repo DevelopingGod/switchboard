@@ -41,7 +41,9 @@ recorded fixtures. Cloudflare has no `litellm_prefix`, so reconcile never regist
   - one `media_items` row per image.
 
   Metrics and Activity read these as they do chat. A refused prompt writes a request row and nothing else.
-- **The Cloudflare guard.** Neurons are estimated as 4.80 per 512² tile plus 9.60 per step. The real usage is used
+- **The Cloudflare guard.** Neurons are estimated from config (`config/media.yaml`). Cloudflare publishes 4.80 per
+  512² tile plus 9.60 per step, but the first live image was charged 3× that, so the configured rates are 14.40
+  and 28.80. The real usage is used
   when the response reports it. Neurons used today come from `costs`. A quota error from Cloudflare marks it used up
   until the reset.
 - **The API** (`/media/...`) is what M5.5 Content Studio builds on: `plan`, `generate`, the gallery list, get, file,

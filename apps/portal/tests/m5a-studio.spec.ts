@@ -36,7 +36,7 @@ test.describe("read-only", () => {
     await page.goto("/studio");
     await ready(page);
     await page.getByLabel("Describe the image").fill("A red fox in the snow");
-    const plan = page.getByText(/^FLUX\.1 schnell · free · uses about 58 of today's 9,885 free neurons$/);
+    const plan = page.getByText(/^FLUX\.1 schnell · free · uses about 173 of today's 9,654 free neurons$/);
     await expect(plan).toBeVisible();
     await expect(page.getByText(/On Workers Paid, Cloudflare bills usage past the free amount\./)).toBeVisible();
     await page.getByText("Why this?").click();
@@ -122,13 +122,13 @@ test.describe("changes state", () => {
     await ready(page);
     await page.getByLabel("Describe the image").fill("A paper boat on a pond");
     await form(page).getByRole("radio", { name: "2", exact: true }).click();
-    await expect(page.getByText(/uses about 115 of today's/)).toBeVisible();
+    await expect(page.getByText(/uses about 346 of today's/)).toBeVisible();
     await page.getByRole("button", { name: "Generate" }).click();
     await expect(page.getByText("2 image(s) ready")).toBeVisible();
     const gallery = page.getByRole("region", { name: "Gallery" });
     await expect(gallery.getByRole("button", { name: "Open image: A paper boat on a pond" })).toHaveCount(2);
     // The free amount left went down by what was used.
-    await expect(page.getByText(/of today's 9,770 free neurons/)).toBeVisible();
+    await expect(page.getByText(/of today's 9,309 free neurons/)).toBeVisible();
   });
 
   test("the prompt policy refuses before any model", async ({ page }) => {

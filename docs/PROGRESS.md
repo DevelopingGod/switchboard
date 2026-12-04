@@ -1315,9 +1315,17 @@ build, run once per generation, model files on the Windows side) and
   - **Local private image: done.** 864×640 in 10.9 s, VRAM peak 3,003 MB, $0. There was no outbound call: only
     `POST /media/generate` in the router log, only task polls in hostprobe's, and Cloudflare and xAI weren't
     connected.
-  - **Free Cloudflare image: pending.** It needs your Cloudflare account id and token in Connections.
+  - **Free Cloudflare image: done.**
+    - "A watercolor lighthouse on a cliff at dusk", 1024² JPEG (685 KB), in 4.1 s, $0. That's request 83 and
+      gallery item 2, and Activity shows it as "Image".
+    - "Why this?" named FLUX.1 schnell and skipped both xAI models (not connected).
+    - **Cloudflare reported its own usage, 172.8 neurons**: three times the published-formula estimate of 57.6. The
+      guard counted the reported figure (10,000 → 9,827.2 left).
+    - Fixed in config, not code. `config/media.yaml` rates are now 14.40 per tile and 28.80 per step, so the plan
+      shown before Generate matches what is charged. The Cloudflare card now says "about 57 images a day" instead
+      of "about 170". There's a new test: reported usage wins over the estimate.
 - **Checks:**
-  - router: full pytest, 670 passed, ruff clean (`test_version` needs the root `VERSION` mounted when the source
+  - router: full pytest, 670 passed (then `test_media.py` 36 after the live-proof calibration), ruff clean (`test_version` needs the root `VERSION` mounted when the source
     is bind-mounted over `/srv/router`);
   - hostprobe: 171 unittest, ruff clean;
   - portal: tsc, eslint, vitest 119, the full Playwright suite once (542 passed, with 11 new Studio tests), new
@@ -1329,9 +1337,9 @@ build, run once per generation, model files on the Windows side) and
 
 ## Carry-over from M5a
 
-- **Live proof 2 (a free Cloudflare image)** waits for a Cloudflare account id and token in Connections. Check the
-  real response then: whether it reports neuron usage (the guard reads `usage.neurons` if present and otherwise uses
-  the estimate).
+- **Cloudflare's neuron rates are calibrated from one image.** The 3× scale matches the one shape Studio sends (1024²,
+  4 steps); how it splits between tiles and steps is unverified. Reported usage always wins, so the free amount left
+  stays correct either way. Only the pre-Generate estimate could drift if Cloudflare changes its rates.
 - **xAI is fixture-tested only.** Aspect ratios other than 1:1 aren't sent yet (the models are listed as 1024²
   only), so a 4:3 request never routes to xAI. Check the request body and the aspect options with a real key.
 - **Local chat during a local image.** Ollama is unloaded before a run, but a chat sent during the run reloads its

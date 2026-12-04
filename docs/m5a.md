@@ -12,7 +12,7 @@ runs on Windows.
 
 | Where | What |
 |---|---|
-| Studio | Describe an image, pick an aspect (1:1, 4:3, 3:4, 16:9) and 1–4 images, and see who would make it before you press Generate: "free · uses about 58 of today's 9,885 free neurons", "on this computer · nothing is sent anywhere", or the cost with today's spend and cap. **Why this?** lists every model skipped and why |
+| Studio | Describe an image, pick an aspect (1:1, 4:3, 3:4, 16:9) and 1–4 images, and see who would make it before you press Generate: "free · uses about 173 of today's 9,654 free neurons", "on this computer · nothing is sent anywhere", or the cost with today's spend and cap. **Why this?** lists every model skipped and why |
 | Studio → Model | **Auto** (free → local → paid), or pick one. Every model shows its licence; ones you can't use say why ("xAI (Grok API) isn't connected") |
 | Studio → Private | Makes it on this computer only. A prompt with a secret in it is treated the same way, and the prompt is stored masked |
 | Studio → Gallery | Newest first, 24 at a time. Open an image to download it, reuse its prompt, or delete it (asks first) |
@@ -62,7 +62,12 @@ On Linux without WSL interop, Settings says "Local images: Windows only for now"
    - "Why this?": "Private is on, so only a model on this computer can make it.";
    - the router log shows only `POST /media/generate`, and hostprobe's log only the task polls;
    - Cloudflare and xAI weren't connected, and there were no LiteLLM spend rows.
-2. **Free Cloudflare image:** pending. It needs a Cloudflare account id and token in Connections (see PROGRESS).
+2. **Free Cloudflare image** (done):
+   - "A watercolor lighthouse on a cliff at dusk" as a 1024² JPEG in 4.1 s, $0;
+   - "Why this?" chose FLUX.1 schnell and skipped both xAI models;
+   - Cloudflare reported **172.8 neurons** for the image, 3× the published-formula estimate (57.6). The router counted
+     the reported figure, and `config/media.yaml`'s rates were scaled to match (14.40 per tile, 28.80 per step), so
+     the plan line is now right. That's about 57 free images a day, not 170.
 
 ## Running the checks
 
