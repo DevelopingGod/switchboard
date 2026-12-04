@@ -19,7 +19,7 @@ async def test_goal_mapping_matches_the_agreed_table(client):
         "writing": ["gemini", "openrouter"],
         "code": ["claude-code", "codex", "grok-build", "opencode", "opencode-zen"],
         "research": ["gemini"],
-        "images": ["gemini", "xai"],
+        "images": ["cloudflare", "xai"],  # M5a: Gemini has no free image access; Cloudflare does
         "video": ["xai"],
         "private": ["ollama"],
     }

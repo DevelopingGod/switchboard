@@ -1,0 +1,64 @@
+# Studio images (M5a, ADR 0026). Read by the Router API on every request (small file, no restart needed).
+# A new image model is a config change: add it under `models:` with its provider, group, sizes and price.
+#
+# Routing (services/router/app/media/route.py), after the prompt policy (config/media-policy.yaml):
+#   private (the toggle) or a secret in the prompt -> group `local` only, never a cloud fallback;
+#   otherwise Auto tries `order` in turn: free (if the day's free amount is left) -> local (if installed) ->
+#   paid (only when paid images are on in Settings -> Studio, and within the caps).
+order: [free, local, paid]
+
+# Aspect -> size, per size class. A model lists the classes it supports; `fixed` models make one size only.
+aspects: ["1:1", "4:3", "3:4", "16:9"]
+size_classes:
+  local-512: { "1:1": [512, 512], "4:3": [576, 432], "3:4": [432, 576], "16:9": [672, 384] }
+  local-768: { "1:1": [768, 768], "4:3": [864, 640], "3:4": [640, 864], "16:9": [1024, 576] }
+
+# Defaults for Settings -> Studio (stored overrides win). Paid images are off until you turn them on.
+defaults:
+  paid_enabled: false
+  max_image_usd: 0.05     # a paid model above this price per image is never used
+  daily_cap_usd: 1.00     # paid images stop for the day (UTC) at this spend
+  local_size: local-768   # 10-12 s per image on a 4 GB RTX 3050 (docs/m5a.md); local-512 is 7-9 s
+
+models:
+  - id: cloudflare/flux-1-schnell
+    provider: cloudflare
+    group: free
+    name: FLUX.1 schnell
+    model: "@cf/black-forest-labs/flux-1-schnell"
+    licence: Apache-2.0
+    terms: "Cloudflare doesn't train on your prompts or images."
+    fixed: [1024, 1024]   # the API takes a prompt and steps; the image is square
+    steps: 4              # 1-8
+    neurons: { per_tile: 4.80, tile: 512, per_step: 9.60 }   # tiles = ceil(w/512) * ceil(h/512)
+    free_daily_neurons: 10000   # resets 00:00 UTC; on Workers Paid, usage past this is billed
+
+  - id: local/flux2-klein-4b
+    provider: local
+    group: local
+    name: FLUX.2 klein 4B (on this computer)
+    pack: sdcpp-flux2-klein
+    licence: Apache-2.0
+    terms: "Runs on your GPU. Nothing is sent anywhere."
+    sizes: [local-512, local-768]
+    steps: 4
+
+  - id: xai/grok-imagine-image
+    provider: xai
+    group: paid
+    name: Grok Imagine
+    model: grok-imagine-image
+    licence: xAI terms
+    terms: "Paid per image. Check xAI's terms for how they use prompts."
+    fixed: [1024, 1024]
+    price_usd: 0.02
+
+  - id: xai/grok-imagine-image-2.0
+    provider: xai
+    group: paid
+    name: Grok Imagine 2.0
+    model: grok-imagine-image-2.0
+    licence: xAI terms
+    terms: "Paid per image. Check xAI's terms for how they use prompts."
+    fixed: [1024, 1024]
+    price_usd: 0.04

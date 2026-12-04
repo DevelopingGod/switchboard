@@ -62,6 +62,7 @@ from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import imagegen
 import packs
 import testrun
 
@@ -378,6 +379,7 @@ class Probe:
         self.packs = PackManager()
         self.hw_fn = probe_hw
         self.tests = TestManager(self.hw)
+        self.images = ImageManager()
         self.account_probes = TokenBucket(30, 60.0)  # M6.5: one status command per account check
         self.hw_cache: tuple[float, dict] | None = None
 
@@ -1812,6 +1814,133 @@ class PackManager:
         return t.snapshot()
 
 
+class ImageManager:
+    """M5a (ADR 0025): local image models. One install and one generation at a time; nothing stays running."""
+
+    def __init__(self, generate_fn=imagegen.generate, install_fn=imagegen.install):
+        self.generate_fn, self.install_fn = generate_fn, install_fn
+        self.jobs: dict[str, Job] = {}
+        self.tasks: dict[str, PackTask] = {}
+        self.cancels: set[str] = set()
+        self.lock = threading.Lock()
+        try:
+            imagegen.sweep_incoming()
+        except OSError:
+            pass
+
+    def models(self) -> dict:
+        items = []
+        for pid in imagegen.list_locks():
+            try:
+                items.append(imagegen.status(pid))
+            except imagegen.ImageError as e:
+                items.append({"id": pid, "problem": e.message, "installed": False})
+        return {"models": items, "busy": self.busy()}
+
+    def busy(self) -> bool:
+        return any(j.state == "running" for j in self.jobs.values()) or any(
+            t.state == "running" for t in self.tasks.values()
+        )
+
+    def install(self, pid: str) -> dict:
+        if os.geteuid() == 0:
+            raise InstallError(403, "refusing to install as root")
+        imagegen.load_lock(pid)
+        with self.lock:
+            if self.busy():
+                raise InstallError(409, "an image install or generation is already running")
+            job = Job(secrets.token_urlsafe(9), pid)
+            job.result = {"done": 0, "total": 0}
+            self.jobs[job.id] = job
+            for jid in [j for j, v in self.jobs.items() if v.state != "running"][:-10]:
+                del self.jobs[jid]
+        threading.Thread(target=self._install, args=(job, pid), daemon=True).start()
+        return job.snapshot()
+
+    def _install(self, job: Job, pid: str) -> None:
+        def log(text: str) -> None:
+            job.add({"t": clean_line(text), "r": False, "p": None})
+
+        def progress(done: int, total: int) -> None:
+            job.result = {"done": done, "total": total}
+
+        try:
+            st = self.install_fn(pid, log, progress, lambda: job.cancelled)
+            job.result = {**(job.result or {}), "status": st}
+            job.finish("ok", 0)
+        except imagegen.ImageError as e:
+            log(e.message)
+            job.finish("cancelled" if e.status == 499 else "failed", 1)
+        except Exception as e:  # noqa: BLE001 - the log must say something, whatever failed
+            log(f"The install stopped ({type(e).__name__})")
+            job.finish("failed", 1)
+
+    def job(self, job_id: str) -> Job:
+        job = self.jobs.get(job_id)
+        if job is None:
+            raise InstallError(404, "unknown job")
+        return job
+
+    def cancel_job(self, job_id: str) -> dict:
+        job = self.job(job_id)
+        job.cancelled = True
+        return job.snapshot()
+
+    def remove(self, pid: str) -> dict:
+        with self.lock:
+            if self.busy():
+                raise InstallError(409, "an image install or generation is running; try again when it ends")
+            return imagegen.remove(pid)
+
+    def generate(self, pid: str, body: dict) -> dict:
+        imagegen.check_request(body)
+        imagegen.load_lock(pid)
+        with self.lock:
+            if self.busy():
+                raise InstallError(429, "a local image is already being made; one at a time")
+            task = PackTask(secrets.token_urlsafe(9), pid)
+            self.tasks[task.id] = task
+            for tid in [k for k, v in self.tasks.items() if v.state != "running"][:-20]:
+                del self.tasks[tid]
+        threading.Thread(target=self._generate, args=(task, pid, body), daemon=True).start()
+        return task.snapshot()
+
+    def _generate(self, task: PackTask, pid: str, body: dict) -> None:
+        try:
+            task.result = self.generate_fn(
+                pid,
+                body,
+                task.id,
+                lambda t: task.lines.append(clean_line(t)),
+                lambda: task.id in self.cancels,
+            )
+            task.state = "ok"
+        except imagegen.ImageError as e:
+            task.state, task.error, task.status = "failed", e.message, e.status
+        except Exception as e:  # noqa: BLE001 - reported to the router as a plain failure
+            task.state, task.error, task.status = (
+                "failed",
+                f"the generation stopped ({type(e).__name__})",
+                500,
+            )
+        finally:
+            self.cancels.discard(task.id)
+
+    def task(self, task_id: str) -> dict:
+        t = self.tasks.get(task_id)
+        if t is None:
+            raise InstallError(404, "unknown task (hostprobe may have restarted)")
+        return t.snapshot()
+
+    def cancel_task(self, task_id: str) -> dict:
+        t = self.tasks.get(task_id)
+        if t is None:
+            raise InstallError(404, "unknown task")
+        if t.state == "running":
+            self.cancels.add(task_id)
+        return t.snapshot()
+
+
 class TestManager:
     """M4.5b (ADR 0024): Switchboard's own test runs, one background task per job, at most two at once."""
 
@@ -1994,6 +2123,23 @@ def make_handler(probe: Probe):
                     return self._send(200, probe_account(q1.get("cli"), q1.get("name")))
                 if url.path == "/overflow-keys":
                     return self._send(200, list_overflow_keys())
+                if url.path == "/images/models":
+                    return self._send(200, probe.images.models())
+                m = re.fullmatch(r"/images/models/([a-z0-9-]{1,41})", url.path)
+                if m:
+                    return self._send(200, imagegen.status(m.group(1), full=q1.get("verify") == "1"))
+                m = re.fullmatch(r"/images/tasks/([\w-]+)", url.path)
+                if m:
+                    return self._send(200, probe.images.task(m.group(1)))
+                m = re.fullmatch(r"/images/jobs/([\w-]+)(/events)?", url.path)
+                if m:
+                    job = probe.images.job(m.group(1))
+                    if m.group(2):
+                        start = (query.get("from") or ["0"])[0]
+                        return self._events(job, int(start) if start.isdigit() else 0)
+                    with job.cond:
+                        tail = [x["t"] for x in job.lines[-30:]]
+                    return self._send(200, {**job.snapshot(), "tail": tail})
                 if url.path == "/packs":
                     return self._send(200, probe.packs.library(check=q1.get("verify") == "1"))
                 m = re.fullmatch(r"/packs/tasks/([\w-]+)", url.path)
@@ -2011,7 +2157,7 @@ def make_handler(probe: Probe):
                     with job.cond:
                         tail = [x["t"] for x in job.lines[-30:]]
                     return self._send(200, {**job.snapshot(), "tail": tail})
-            except (InstallError, packs.PackError, testrun.TestRunError) as e:
+            except (InstallError, packs.PackError, testrun.TestRunError, imagegen.ImageError) as e:
                 return self._send(e.status, {"error": e.message})
             m = re.fullmatch(r"/install/jobs/([\w-]+)(/events)?", url.path)
             if m:
@@ -2054,6 +2200,19 @@ def make_handler(probe: Probe):
                     if action == "rollback":
                         return self._send(200, probe.packs.rollback(pid))
                     return self._send(200, probe.packs.uninstall(pid))
+                m = re.fullmatch(r"/images/models/([a-z0-9-]{1,41})/(install|remove|generate)", path)
+                if m:
+                    pid, action = m.group(1), m.group(2)
+                    if action == "install":
+                        return self._send(202, probe.images.install(pid))
+                    if action == "remove":
+                        return self._send(200, probe.images.remove(pid))
+                    return self._send(202, probe.images.generate(pid, self._body()))
+                m = re.fullmatch(r"/images/(jobs|tasks)/([\w-]+)/cancel", path)
+                if m:
+                    if m.group(1) == "jobs":
+                        return self._send(200, probe.images.cancel_job(m.group(2)))
+                    return self._send(200, probe.images.cancel_task(m.group(2)))
                 if path == "/git/worktrees/test":
                     with GIT_LOCK:  # validating the worktree uses git; the run itself is in the background
                         return self._send(200, probe.tests.start(self._body()))
@@ -2083,7 +2242,7 @@ def make_handler(probe: Probe):
                 if path in git_actions:
                     with GIT_LOCK:  # one git action at a time: worktree add/remove share the repo's lock
                         return self._send(200, git_actions[path](self._body()))
-            except (InstallError, packs.PackError, testrun.TestRunError) as e:
+            except (InstallError, packs.PackError, testrun.TestRunError, imagegen.ImageError) as e:
                 return self._send(e.status, {"error": e.message})
             return self._send(404, {"error": "not found"})
 

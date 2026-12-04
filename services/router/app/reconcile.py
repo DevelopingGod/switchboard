@@ -90,6 +90,10 @@ _lock = asyncio.Lock()
 async def _keys(session: AsyncSession, registry: Registry) -> dict[str, str]:
     keys: dict[str, str] = {}
     for p in registry.api_providers():
+        if (
+            not p.litellm_prefix
+        ):  # M5a: a media-only provider (Cloudflare images) is called directly, never via LiteLLM
+            continue
         k = await secrets.load_key(session, p.id)
         if k:
             keys[p.id] = k

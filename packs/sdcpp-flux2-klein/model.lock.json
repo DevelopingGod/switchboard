@@ -1,0 +1,161 @@
+{
+ "lock_version": 1,
+ "kind": "image-model",
+ "id": "sdcpp-flux2-klein",
+ "name": "FLUX.2 klein 4B (stable-diffusion.cpp)",
+ "summary": "Images made on this computer's GPU. Private prompts never leave it.",
+ "version": "5fdf590-6e59bdb1",
+ "platform": "windows_x86_64",
+ "min_vram_mb": 4096,
+ "runtime": [
+  {
+   "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1187-5fdf590/sd-master-5fdf590-bin-win-cuda12-x64.zip",
+   "name": "sd-master-5fdf590-bin-win-cuda12-x64.zip",
+   "sha256": "f8099f788826b5b46457de9f04caf237b0a3c22fdcd20e1e1acce694ba6ce6a7",
+   "size": 429620106,
+   "licence": "MIT",
+   "members": {
+    "ggml-base.dll": {
+     "sha256": "e19aa8793b277d80ad5dbc48303211f7b0a9d3ca4cd7d51b807b3e6199b00972",
+     "size": 743936
+    },
+    "ggml-cpu-alderlake.dll": {
+     "sha256": "c3ad7d3e49ae442a5324e5dac3bcd90f156ec1b967049e09182f7a525780acdc",
+     "size": 992768
+    },
+    "ggml-cpu-cannonlake.dll": {
+     "sha256": "cddd466f94230f400c723d4e2148556ef749318e28b573a071c6e3bcd53fab9c",
+     "size": 1038336
+    },
+    "ggml-cpu-cascadelake.dll": {
+     "sha256": "98849e3b7db7128c0b9a1918904a3cf87c9834f47b204dc12902b8ffcccaa9bb",
+     "size": 1039872
+    },
+    "ggml-cpu-haswell.dll": {
+     "sha256": "11dca0b594542f7d20a3e2ed9ffc3ac2d4b5e82f029eb3fbc1c485c22e80fa2e",
+     "size": 994304
+    },
+    "ggml-cpu-icelake.dll": {
+     "sha256": "4b887925fb64016167b909843cef8390ec75680183ddbbac19ba8763d7701839",
+     "size": 1039872
+    },
+    "ggml-cpu-sandybridge.dll": {
+     "sha256": "1e1766aa3d02e04c6f69e984de8f29fcfde7e2589a1348504f762ece91a5b6cc",
+     "size": 1014784
+    },
+    "ggml-cpu-skylakex.dll": {
+     "sha256": "a695d855e6a435718fec2aeb60e72813a3ab2ee2bcf2e8f215a3a6592944f9a5",
+     "size": 1038336
+    },
+    "ggml-cpu-sse42.dll": {
+     "sha256": "aa6b814f8f3c4a751622d4e3947c82248b064c945455b865e33a8214f60e13f6",
+     "size": 852992
+    },
+    "ggml-cpu-x64.dll": {
+     "sha256": "fe803fa8dd598da6873bfd7b144d2d2ac100da9dfb188b729a7bd6475c844af2",
+     "size": 854016
+    },
+    "ggml-cuda.dll": {
+     "sha256": "7894da81f2b04278d01037b61f69d0666ce36d6d30c81e456b171a29280f7459",
+     "size": 382715392
+    },
+    "ggml.dll": {
+     "sha256": "0f0d5d669869455971b5cf02147877854845604abcccf2f2e31690f0e8d31ece",
+     "size": 58368
+    },
+    "libsharpyuv.dll": {
+     "sha256": "dc3cce89f4f35280e484256dab073142723c9a0d5b5e9eca88542094854e9e2b",
+     "size": 24576
+    },
+    "libwebp.dll": {
+     "sha256": "40b996c26d14c1b963eee8dd0a9f5d004e054f643951c7ff0119b196350e2dbe",
+     "size": 373248
+    },
+    "libwebpdemux.dll": {
+     "sha256": "5ab07cea4ff6d787ada06f4a6ca02b71a2356ef66e56f320eb3e16fdcad6e0ca",
+     "size": 20480
+    },
+    "libwebpmux.dll": {
+     "sha256": "aa2d30d0500b43899be53f6f4d458a86381684d49ebe5337835beb1410e7a98d",
+     "size": 41984
+    },
+    "sd-cli.exe": {
+     "sha256": "94a12564a94290aae7f203194920e19baad01947da642fa9bc3fb54e5721cf82",
+     "size": 1943040
+    },
+    "stable-diffusion.dll": {
+     "sha256": "63a881a985b96a3462cea667ca9d4979bbf2c0f2a12d7ab331e7dda29722d269",
+     "size": 164036608
+    },
+    "webm.dll": {
+     "sha256": "410baf1bd16feba66f7e1331c1a65cdf1f5b22a0d49c87af7ae1b2f3f5ec70fb",
+     "size": 328192
+    }
+   }
+  },
+  {
+   "url": "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-1187-5fdf590/cudart-sd-bin-win-cu12-x64.zip",
+   "name": "cudart-sd-bin-win-cu12-x64.zip",
+   "sha256": "fe20366827d357c00797eebb58244dddab7fd9a348d70090c3871004c320f38d",
+   "size": 563452046,
+   "licence": "NVIDIA CUDA runtime (redistributable under the CUDA EULA)",
+   "members": {
+    "cublas64_12.dll": {
+     "sha256": "9513540e4ec4c51ee9e7304138c2cc255c29a8c181f9e80c38efa25738becd99",
+     "size": 113716224
+    },
+    "cublasLt64_12.dll": {
+     "sha256": "b199d1ff892a81b7fd3d57ba1781549609b41500b36008fef326038393ad46c7",
+     "size": 674667520
+    },
+    "cudart64_12.dll": {
+     "sha256": "c2c9a9c22a9bcba90e261825968836787b331038047a26770cffb7a583c28344",
+     "size": 573952
+    }
+   }
+  }
+ ],
+ "files": [
+  {
+   "role": "diffusion",
+   "flag": "--diffusion-model",
+   "name": "flux-2-klein-4b-Q4_0.gguf",
+   "url": "https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF/resolve/3b1f5a9dc3abb32238b053aeb3d823c30afdacbd/flux-2-klein-4b-Q4_0.gguf",
+   "sha256": "d1023499ef3f2f82ff7c50e6778495195c1b6cc34835741778868428111f9ff4",
+   "size": 2460378560,
+   "licence": "Apache-2.0",
+   "source": "https://huggingface.co/leejet/FLUX.2-klein-4B-GGUF"
+  },
+  {
+   "role": "text encoder (Qwen3-4B)",
+   "flag": "--llm",
+   "name": "Qwen3-4B-Q4_0.gguf",
+   "url": "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_0.gguf",
+   "sha256": "92f4a83cdfe691b216a949f915e47f35f0ed85b833aa03490c719160ac5cdf7a",
+   "size": 2375773472,
+   "licence": "Apache-2.0",
+   "source": "https://huggingface.co/unsloth/Qwen3-4B-GGUF"
+  },
+  {
+   "role": "VAE",
+   "flag": "--vae",
+   "name": "flux2-vae.safetensors",
+   "url": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/resolve/e7b7dc27f91deacad38e78976d1f2b499d76a294/vae/diffusion_pytorch_model.safetensors",
+   "sha256": "ca70d2202afe6415bdbcb8793ba8cd99fd159cfe6192381504d6c4d3036e0f04",
+   "size": 168120878,
+   "licence": "Apache-2.0",
+   "source": "https://huggingface.co/black-forest-labs/FLUX.2-klein-4B"
+  }
+ ],
+ "run": {
+  "args": [
+   "--cfg-scale",
+   "1.0",
+   "--offload-to-cpu",
+   "--diffusion-fa",
+   "--disable-image-metadata"
+  ],
+  "steps": 4,
+  "timeout_s": 600
+ }
+}

@@ -137,6 +137,9 @@ def decode_cursor(cursor: str | None) -> tuple[datetime, int] | None:
         return None
 
 
+PRIVATE_IMAGE_LABEL = "Private image"
+
+
 def label(row: Any) -> str:
     private = bool(row.private or row.thread_private)
     if row.kind == "job":
@@ -145,6 +148,10 @@ def label(row: Any) -> str:
         return secrets.redact(" ".join((row.job_title or "").split()))[:120] or "Job"
     if row.kind == "test":
         return f"Model test: {row.model or 'model'}"
+    if row.kind == "media":  # M5a: never the prompt (it may be private); the model is in its own column
+        if row.status == "refused":
+            return "Image (refused by the prompt policy)"
+        return PRIVATE_IMAGE_LABEL if private else "Image"
     if row.kind == "aux":
         what = "Summary" if row.purpose == "summary" else "Title"
         if row.thread_id is None:

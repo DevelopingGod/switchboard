@@ -285,12 +285,42 @@ async def fetch_ollama(client: httpx.AsyncClient, p: Provider, key: str | None) 
     return out
 
 
+async def fetch_cloudflare(client: httpx.AsyncClient, p: Provider, key: str | None) -> list[FetchedModel]:
+    """Cloudflare Workers AI (M5a): its text-to-image models. Listing them is also the token check."""
+    data = await _get(
+        client,
+        f"{p.base_url}/models/search",
+        {"Authorization": f"Bearer {key}"},
+        params={"task": "Text-to-Image", "per_page": 100},
+    )
+    if isinstance(data, dict) and data.get("success") is False:
+        raise FetchError("; ".join(str(e.get("message")) for e in data.get("errors") or []) or "rejected")
+    rows = data.get("result") if isinstance(data, dict) else None
+    out = []
+    for m in rows if isinstance(rows, list) else []:
+        name = m.get("name") if isinstance(m, dict) else None
+        if not name:
+            continue
+        out.append(
+            FetchedModel(
+                model_id=str(name),
+                display_name=str(name).rsplit("/", 1)[-1],
+                free=True,
+                input_modalities=["text"],
+                output_modalities=["image"],
+                meta={"description": str(m.get("description") or "")[:300]},
+            )
+        )
+    return out
+
+
 FETCHERS = {
     "openai": fetch_openai,
     "gemini": fetch_gemini,
     "openrouter": fetch_openrouter,
     "zen": fetch_zen,
     "ollama": fetch_ollama,
+    "cloudflare": fetch_cloudflare,
 }
 
 
