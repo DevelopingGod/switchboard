@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/DevelopingGod/switchboard?style=flat-square&color=8b8fe8" alt="License: MIT"></a>
-  <a href="VERSION"><img src="https://img.shields.io/badge/version-0.13.0-8b8fe8?style=flat-square" alt="Version 0.13.0"></a>
+  <a href="VERSION"><img src="https://img.shields.io/badge/version-0.14.0-8b8fe8?style=flat-square" alt="Version 0.14.0"></a>
   <a href="https://github.com/DevelopingGod/switchboard/stargazers"><img src="https://img.shields.io/github/stars/DevelopingGod/switchboard?style=flat-square&color=8b8fe8" alt="GitHub stars"></a>
   <img src="https://img.shields.io/badge/runs_on-Windows_%2B_WSL2-8b8fe8?style=flat-square" alt="Runs on Windows with WSL2 today; Linux coming in M7a, macOS in v1.1">
 </p>
@@ -19,8 +19,8 @@
 </p>
 
 > **Status: early, and honest about it.** Chat, routing, the Rules editor, Connections and agent jobs (agents that
-> plan and edit a copy of your repo while you approve each step) and a Metrics dashboard work today; image and
-> video Studio is not built yet. Those are marked *coming in Mx* below. Developed and tested on one Windows 11 + WSL2
+> plan and edit a copy of your repo while you approve each step), a Metrics dashboard and Studio images work today;
+> Studio video is not built yet. Those are marked *coming in Mx* below. Developed and tested on one Windows 11 + WSL2
 > machine, so expect rough edges.
 
 ## Why Switchboard
@@ -410,6 +410,25 @@ Everything below ships today. Screenshots use fixture data (no real keys, chats 
       <br><sub><b>Pro view.</b> Breakdowns by provider, model, agent, rule, intent and project; errors, latency, quotas and budget forecasts. Every chart has a table view and CSV export.</sub>
     </td>
   </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/media/shot-studio-dusk.webp">
+        <img src="docs/media/shot-studio-day.webp" alt="Studio: models grouped as Free, On this computer and Paid, each with a licence chip; unconnected paid models say why; above Generate, the plan says FLUX.1 schnell is free and uses about 58 of today's 9,885 free neurons, with Why this? open listing the skipped models.">
+      </picture>
+      <br><sub><b>Studio images.</b> See who will make it and what it costs, or how much of today's free amount it uses, before you press Generate. Free first, then your GPU, then paid only if you turn it on.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <b>Images, honestly labelled.</b>
+      <ul>
+        <li><b>Free:</b> Cloudflare Workers AI (FLUX.1 schnell, 10,000 neurons a day).</li>
+        <li><b>On your GPU:</b> FLUX.2 klein 4B through stable-diffusion.cpp's official Windows build, installed from Settings with every file's size and licence shown. It runs only while making an image. Linux: Windows only for now.</li>
+        <li><b>Paid:</b> xAI Grok Imagine, off until you allow it, with per-image and daily caps enforced by the router.</li>
+        <li><b>Private:</b> a private prompt, or one with a secret in it, is made only on your computer.</li>
+        <li>A prompt policy runs before every model, and a gallery keeps what you made.</li>
+      </ul>
+    </td>
+  </tr>
 </table>
 
 Also shipping: a quota guard with footer and Status readouts, long-thread summaries, a model catalog with recommended
@@ -479,7 +498,8 @@ through a gateway (see [Privacy](#privacy-and-security)); that is a decision abo
 | ✅ | **M4.5a-2** Private projects and a local agent | Mark a project private and every step stays on your machine: cloud agents and paid models are refused by the router, not just hidden. `opencode-local` runs jobs on your own GPU, with its model checked for real tool calls and its autonomy capped to what a small model can be trusted with |
 | ✅ | **M4.5a-3** A locked-down local agent | Jobs on your own GPU can reach your model gateway and nothing else: no other network address, no other program's sockets, and no writes outside the job's copy of the project, enforced by the kernel |
 | ✅ | **M4.5b** Workflow routing and honest results | Each OpenSpec step on its own agent from ordered role lists (pin one per project), proposal cards, a Propose a change chip in chat, and a diff review that shows the tests Switchboard ran itself, in a locked-down copy, next to the agent's claim |
-| 🔜 | **M5** Studio | Image generation on your GPU or in the cloud, video as a paid opt-in, cost confirmation and honest labels |
+| ✅ | **M5a** Studio images | Make images free in the cloud, on your own GPU, or with a paid model you turn on; the cost or free amount shown before you generate, private prompts kept local, a prompt policy, and a gallery |
+| 🔜 | **M5b** Studio video | Video as a paid opt-in with a cost confirmation, and honest labels |
 | 🔜 | **M5.5** Content Studio | Drafts, voice profiles, media pairing, export; it never posts for you |
 | 🔜 | **M6.8** Custom providers and presets | Add any OpenAI-compatible provider, including local servers, with safety checks; presets for Cloudflare, NVIDIA, Ollama Cloud and Antigravity; YAML export and import |
 | 🔜 | **M7a** Install and v1.0.0 | One-command install on Windows + WSL and Linux, portal login, every provider re-checked, v1.0.0, first testers |

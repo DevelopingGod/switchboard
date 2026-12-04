@@ -167,6 +167,8 @@ for (const scheme of ["light", "dark"] as const) {
       ["metrics-empty", "/metrics?fixture=empty"],
       // M2.5
       ["metrics-activity", "/metrics/activity"],
+      // M5a
+      ["studio", "/studio"],
     ] as const) {
       test(name, async ({ page }) => {
         await page.clock.setFixedTime(path.startsWith("/metrics") ? METRICS_NOW : JOBS_NOW);

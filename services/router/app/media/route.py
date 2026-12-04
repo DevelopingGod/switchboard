@@ -80,7 +80,7 @@ class Decision:
         if c:
             what = {
                 "free": "a free model with enough of today's free amount left",
-                "local": "the model on this computer",
+                "local": "made on your GPU, nothing sent anywhere",
                 "paid": f"a paid model (${c.cost_usd:.2f}), because paid images are on",
             }[c.group]
             out.append(f"{c.label}: {what}.")
